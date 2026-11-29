@@ -72,7 +72,11 @@ Debugging- und Analyse-Tool für HTTP-Verkehr eines Test-Browsers: gezielt mitle
   - optional gleichzeitig **Ausfall** zum Host für X s: offene Verbindungen inkl. WebSockets werden hart getrennt (Transport-Abort, `flow.kill()` reicht bei laufenden Verbindungen nicht), neue Verbindungen scheitern
   - Szenario Doppelbestellung (POST verarbeitet, Antwort weg, Reconnect > 2 s später) damit reproduzierbar
 - [x] Jede Regel: „Nur N-mal auslösen“ (schaltet sich danach selbst ab, Zähler im Dialog; Speichern/Einschalten setzt zurück)
-- [ ] Paketebene „so echt wie möglich“: Latenz/Jitter, Paketverlust (auch in Bursts), Duplikate, Reordering, Bandbreite, Ausfälle; nur für Verbindungen des Kerns. Linux: `tc netem` + cgroup/nftables-Markierung über pkexec; Windows: WinDivert-Helfer mit Adminrechten (UAC). Freigegeben vom Nutzer (Admin-Abfrage ok)
+- [x] **Paket-Simulation (nur Linux)**, Dialog „Paket-Sim“: Latenz/Jitter, Paketverlust (auch in Bursts, Gilbert-Elliott), Duplikate, Reordering, Bandbreite, Ausfälle; nur für Verbindungen des Kerns
+  - Root-Helfer über pkexec (`postscope-core --netem-helper`), verbindet sich zurück zum Kern (Token), räumt bei Stopp/Beenden/Absturz auf
+  - Auswahl der Pakete: raus `nft socket cgroupv2` → `iptables -m cgroup` → Port-Filter; rein `act_connmark` → Port-Filter (ifb). Getestet im privilegierten Docker-Container (WSL2-Kernel: xt-cgroup + Ports)
+  - Nicht getestet: exakter Pfad (nft-cgroup + connmark) auf echtem Distro-Kernel, pkexec-Dialog, AppImage-Kopie des Helfers
+  - Windows: bewusst **kein** WinDivert (Defender-Einstufung, Treiber-Signatur durch Drittfirma); Dialog zeigt „nur Linux“
 - [x] Verzögerung (fest + zufällig, Request oder Response), Ausfallrate (% , trennen oder Status)
 - [x] Bandbreite (Regel): Body wird Größe ÷ Rate zurückgehalten, dann am Stück geliefert (Upload/Download). Echtes Streaming im Proxy geht nicht: mitmproxys Stream-Callback ist synchron im gemeinsamen Loop
 - [x] Chromium: Netzwerk-Drosselung über CDP (`--remote-debugging-port`, Standard 9333): Auswahl „Netz: …“ oben (Fast/Slow 3G, offline, eigene Werte), progressiv wie DevTools, neue Tabs werden übernommen

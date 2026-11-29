@@ -1,0 +1,141 @@
+"""Root helper for the packet simulation (started by the core via pkexec).
+
+It connects back to the core (127.0.0.1:<port>, authenticated with a one-time token) and only
+accepts these commands, one JSON object per line:
+  {"cmd": "apply", "profile": {...}}   set up or change the simulation
+  {"cmd": "stop"}                      remove everything and exit
+It schedules the outages itself and reports {"event": "outage", "active": bool, "seconds": s}.
+When the connection to the core closes (PostScope quit or crashed) it cleans up and exits.
+--dry-run prints the commands instead of running them (tests without root).
+"""
+from __future__ import annotations
+
+import json
+import random
+import select
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+from .linux import LinuxNetem, default_runner
+from .profile import has_outages, normalize
+
+
+def _dry_runner(cmd, stdin=None, check=True):
+    print("DRY", " ".join(cmd), ("<<" + stdin.replace("\n", " ")) if stdin else "", flush=True)
+    out = '[{"dev": "eth0"}]' if cmd[:2] == ["ip", "-4"] else "[]"
+    return subprocess.CompletedProcess(cmd, 0, out, "")
+
+
+class _DryNetem(LinuxNetem):
+    """Dry run: no cgroup/proc access, commands are only printed."""
+
+    def _cgroup_of(self, pid: int) -> str:
+        return "/user.slice/test"
+
+    def setup(self, profile: dict) -> None:
+        self.ifaces = self.default_interfaces()
+        self.egress, self.ingress = "dry-run", "dry-run"
+        print(f"DRY setup pid={self.pid} ifaces={self.ifaces}", flush=True)
+        self.active = True
+        self.apply(profile)
+
+    def sync_ports(self) -> None:
+        pass
+
+    def cleanup(self, quiet: bool = False) -> list[str]:
+        print("DRY cleanup", flush=True)
+        self.active = False
+        return []
+
+
+def helper_main(port: int, token: str, pid: int, dry_run: bool = False) -> int:
+    sock = socket.create_connection(("127.0.0.1", port), timeout=10)
+    sock.settimeout(None)
+    f = sock.makefile("rw", encoding="utf-8", newline="\n")
+
+    def send(obj: dict) -> None:
+        f.write(json.dumps(obj) + "\n")
+        f.flush()
+
+    send({"hello": token})
+    net = _DryNetem(pid, _dry_runner) if dry_run else LinuxNetem(pid, default_runner)
+    profile: dict | None = None
+    next_outage: float | None = None
+    outage_end: float | None = None
+    stop = False
+
+    def on_signal(*_: object) -> None:
+        nonlocal stop
+        stop = True
+
+    for s in (signal.SIGTERM, signal.SIGINT) + ((signal.SIGHUP,) if hasattr(signal, "SIGHUP") else ()):
+        signal.signal(s, on_signal)
+
+    def plan_outage(now: float) -> float | None:
+        if not profile or not has_outages(profile):
+            return None
+        return now + random.uniform(profile["outage_every_min_s"], profile["outage_every_max_s"])
+
+    buf = ""
+    try:
+        while not stop:
+            now = time.time()
+            # ---- outages ----
+            if outage_end is not None and now >= outage_end:
+                outage_end = None
+                net.apply(profile)
+                send({"event": "outage", "active": False})
+                next_outage = plan_outage(now)
+            elif outage_end is None and next_outage is not None and now >= next_outage and profile:
+                secs = random.uniform(profile["outage_min_s"], profile["outage_max_s"])
+                outage_end = now + secs
+                next_outage = None
+                net.apply(profile, outage=True)
+                send({"event": "outage", "active": True, "seconds": round(secs, 1)})
+
+            # ---- port filters (port-based classification; cheap /proc read) ----
+            net.sync_ports()
+
+            # ---- commands ----
+            ready, _, _ = select.select([sock], [], [], 0.02)
+            if not ready:
+                continue
+            chunk = sock.recv(65536).decode("utf-8", "replace")
+            if not chunk:
+                break  # core gone
+            buf += chunk
+            while "\n" in buf:
+                line, buf = buf.split("\n", 1)
+                if not line.strip():
+                    continue
+                msg = json.loads(line)
+                if msg.get("cmd") == "stop":
+                    stop = True
+                    break
+                if msg.get("cmd") == "apply":
+                    try:
+                        profile = normalize(msg.get("profile"))
+                        if net.active:
+                            net.apply(profile, outage=outage_end is not None)
+                        else:
+                            net.setup(profile)
+                        if outage_end is None:
+                            next_outage = plan_outage(time.time())
+                        send({"ok": True, "interfaces": net.ifaces, "mode": net.mode})
+                    except Exception as e:  # noqa: BLE001
+                        send({"ok": False, "error": str(e)})
+    finally:
+        errors = net.cleanup()
+        try:
+            send({"event": "stopped", "errors": errors})
+        except OSError:
+            pass
+        sock.close()
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover - started through postscope-core --netem-helper
+    sys.exit(1)

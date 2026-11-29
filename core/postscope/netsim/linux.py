@@ -1,0 +1,329 @@
+"""Linux backend (runs as root in the helper): tc netem only for the PostScope core's connections.
+
+Selecting the core's packets (first method that works on this kernel wins):
+  Outbound (egress qdisc on each default-route interface, netem in band 1:4):
+    1. "nft-cgroup": nftables `socket cgroupv2` marks packets of the core's cgroup (+ ct mark)
+    2. "xt-cgroup":  iptables/ip6tables `-m cgroup --path` marks them
+    3. "ports":      tc flower filters on the core's local TCP ports (polled from /proc)
+  Inbound (all ingress redirected to an ifb device, netem band there):
+    1. "connmark": act_connmark restores the connection mark set by method 1 (exact)
+    2. "ports":    tc flower filters on the core's local TCP ports
+For the cgroup methods the core is moved into its own cgroup v2 group (postscope-netem).
+Latency/jitter are split over both directions (profile values are round-trip).
+cleanup() removes everything; it also runs at start (leftovers after a crash).
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from pathlib import Path
+from typing import Callable
+
+MARK = "0x5053"
+CGROUP = "postscope-netem"
+CG_ROOT = Path("/sys/fs/cgroup")
+IFB = "psifb0"
+NFT_TABLE = "postscope_netem"
+IPT_COMMENT = "postscope-netem"
+# 4 bands: 1-3 like the default prio qdisc, band 4 only via our filters
+PRIOMAP = "1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1".split()
+SEARCH_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
+PORT_PRIO_V4, PORT_PRIO_V6 = "10", "11"
+
+Runner = Callable[[list[str], "str | None", bool], "subprocess.CompletedProcess[str]"]
+
+
+def default_runner(cmd: list[str], stdin: str | None = None, check: bool = True) -> subprocess.CompletedProcess[str]:
+    env = {**os.environ, "PATH": SEARCH_PATH, "LC_ALL": "C"}
+    r = subprocess.run(cmd, input=stdin, text=True, capture_output=True, env=env)
+    if check and r.returncode != 0:
+        raise RuntimeError(f"{' '.join(cmd)}: {(r.stderr or r.stdout).strip()}")
+    return r
+
+
+def _fmt(v: float) -> str:
+    return f"{v:.3f}".rstrip("0").rstrip(".") or "0"
+
+
+def netem_args(p: dict, outage: bool = False) -> list[str]:
+    """netem parameters for ONE direction (profile values are round-trip)."""
+    a: list[str] = ["limit", "100000"]
+    delay = p["latency_ms"] / 2
+    jitter = p["jitter_ms"] / 2
+    if delay > 0 or jitter > 0:
+        a += ["delay", f"{_fmt(delay)}ms"]
+        if jitter > 0:
+            a += [f"{_fmt(jitter)}ms"]
+    if outage:
+        a += ["loss", "random", "100%"]
+    elif p["loss_pct"] > 0:
+        loss = p["loss_pct"] / 100
+        if p["burst"] and loss < 1:
+            # Gilbert-Elliott: bad state loses everything, good state nothing.
+            # mean burst = 1/r, mean loss = p/(p+r)  ->  p = loss*r/(1-loss)
+            r = 1 / max(1.0, p["burst_len"])
+            pp = min(1.0, loss * r / (1 - loss))
+            a += ["loss", "gemodel", f"{_fmt(pp * 100)}%", f"{_fmt(r * 100)}%", "100%", "0%"]
+        else:
+            a += ["loss", "random", f"{_fmt(p['loss_pct'])}%"]
+    if p["dup_pct"] > 0:
+        a += ["duplicate", f"{_fmt(p['dup_pct'])}%"]
+    if p["reorder_pct"] > 0 and delay > 0:
+        a += ["reorder", f"{_fmt(p['reorder_pct'])}%", "50%"]
+    if p["rate_kbit"] > 0:
+        a += ["rate", f"{int(p['rate_kbit'])}kbit"]
+    return a
+
+
+NFT_SCRIPT = f"""table inet {NFT_TABLE} {{
+  chain out {{
+    type filter hook output priority mangle; policy accept;
+    socket cgroupv2 level 1 "{CGROUP}" meta mark set {MARK} ct mark set {MARK}
+  }}
+}}
+"""
+
+
+def _is_loopback_hex(addr_hex: str) -> bool:
+    """Remote address from /proc/net/tcp{,6} (hex, little-endian words)."""
+    a = addr_hex.upper()
+    if len(a) == 8:  # IPv4
+        return a.endswith("7F")
+    if a == "00000000000000000000000001000000":  # ::1
+        return True
+    return a.startswith("0000000000000000FFFF0000") and a.endswith("7F")  # ::ffff:127.x
+
+
+def core_ports(pid: int) -> set[int]:
+    """Local ports of the process's TCP connections to non-loopback peers (not listening sockets)."""
+    inodes = set()
+    try:
+        for fd in os.listdir(f"/proc/{pid}/fd"):
+            try:
+                link = os.readlink(f"/proc/{pid}/fd/{fd}")
+            except OSError:
+                continue
+            if link.startswith("socket:["):
+                inodes.add(link[8:-1])
+    except OSError:
+        return set()
+    ports: set[int] = set()
+    for name in ("tcp", "tcp6"):
+        try:
+            lines = Path(f"/proc/{pid}/net/{name}").read_text().splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            f = line.split()
+            if len(f) < 10 or f[9] not in inodes or f[3] == "0A":  # 0A = LISTEN
+                continue
+            rem = f[2].split(":")[0]
+            if _is_loopback_hex(rem):
+                continue
+            ports.add(int(f[1].split(":")[1], 16))
+    return ports
+
+
+class LinuxNetem:
+    def __init__(self, pid: int, run: Runner = default_runner):
+        self.pid = pid
+        self.run = run
+        self.ifaces: list[str] = []
+        self.orig_cgroup: str | None = None
+        self.active = False
+        self.egress = ""  # nft-cgroup | xt-cgroup | ports
+        self.ingress = ""  # connmark | ports
+        self.ports: dict[int, int] = {}  # port -> filter handle
+        self._next_handle = 100
+
+    @property
+    def mode(self) -> str:
+        return f"out: {self.egress}, in: {self.ingress}"
+
+    # ---------- discovery ----------
+    def default_interfaces(self) -> list[str]:
+        devs: list[str] = []
+        for fam in ("-4", "-6"):
+            r = self.run(["ip", fam, "-j", "route", "show", "default"], None, False)
+            try:
+                for route in json.loads(r.stdout or "[]"):
+                    d = route.get("dev")
+                    if d and d != "lo" and d not in devs and not d.startswith(IFB):
+                        devs.append(d)
+            except ValueError:
+                pass
+        return devs
+
+    def _cgroup_of(self, pid: int) -> str:
+        for line in Path(f"/proc/{pid}/cgroup").read_text().splitlines():
+            if line.startswith("0::"):
+                return line[3:] or "/"
+        raise RuntimeError("cgroup v2 (unified hierarchy) required")
+
+    def _ok(self, cmd: list[str], stdin: str | None = None) -> bool:
+        return self.run(cmd, stdin, False).returncode == 0
+
+    # ---------- setup / teardown ----------
+    def setup(self, profile: dict) -> None:
+        self.cleanup(quiet=True)
+        self.ifaces = self.default_interfaces()
+        if not self.ifaces:
+            raise RuntimeError("No network interface with a default route found")
+        for mod in ("ifb", "sch_netem", "sch_prio", "cls_fw", "cls_matchall", "cls_flower", "act_mirred",
+                    "act_connmark", "nft_socket", "xt_cgroup", "xt_mark"):
+            self.run(["modprobe", "-q", mod], None, False)
+        try:
+            self._setup_cgroup()
+            self._setup_egress_marking()
+            self.run(["ip", "link", "add", IFB, "type", "ifb"], None, True)
+            self.run(["ip", "link", "set", IFB, "up"], None, True)
+            for dev in [*self.ifaces, IFB]:
+                self.run(["tc", "qdisc", "add", "dev", dev, "root", "handle", "1:", "prio", "bands", "4", "priomap", *PRIOMAP], None, True)
+                self.run(["tc", "qdisc", "add", "dev", dev, "parent", "1:4", "handle", "40:", "netem", *netem_args(profile)], None, True)
+            if self.egress != "ports":
+                for dev in self.ifaces:
+                    self.run(["tc", "filter", "add", "dev", dev, "parent", "1:", "protocol", "all", "prio", "1",
+                              "handle", MARK, "fw", "flowid", "1:4"], None, True)
+            self._setup_ingress()
+        except Exception:
+            self.cleanup(quiet=True)
+            raise
+        self.active = True
+        if "ports" in (self.egress, self.ingress):
+            self.sync_ports()
+
+    def _setup_cgroup(self) -> None:
+        if not (CG_ROOT / "cgroup.controllers").exists():
+            return  # no cgroup v2: only the port method is possible
+        self.orig_cgroup = self._cgroup_of(self.pid)
+        cg = CG_ROOT / CGROUP
+        cg.mkdir(exist_ok=True)
+        (cg / "cgroup.procs").write_text(str(self.pid))
+
+    def _setup_egress_marking(self) -> None:
+        if self.orig_cgroup is not None and self._ok(["nft", "-f", "-"], NFT_SCRIPT):
+            self.egress = "nft-cgroup"
+            return
+        if self.orig_cgroup is not None:
+            ok = True
+            for ipt in ("iptables", "ip6tables"):
+                ok = ok and self._ok([ipt, "-t", "mangle", "-A", "OUTPUT", "-m", "cgroup", "--path", CGROUP,
+                                      "-m", "comment", "--comment", IPT_COMMENT, "-j", "MARK", "--set-xmark", f"{MARK}/0xffffffff"])
+            if ok:
+                self.egress = "xt-cgroup"
+                return
+            self._remove_iptables()
+        self.egress = "ports"
+
+    def _setup_ingress(self) -> None:
+        if self.egress == "nft-cgroup":
+            ok = True
+            for dev in self.ifaces:
+                ok = ok and self._ok(["tc", "qdisc", "add", "dev", dev, "handle", "ffff:", "ingress"])
+                ok = ok and self._ok(["tc", "filter", "add", "dev", dev, "parent", "ffff:", "protocol", "all", "prio", "1",
+                                      "matchall", "action", "connmark", "action", "mirred", "egress", "redirect", "dev", IFB])
+            if ok and self._ok(["tc", "filter", "add", "dev", IFB, "parent", "1:", "protocol", "all", "prio", "1",
+                                "handle", MARK, "fw", "flowid", "1:4"]):
+                self.ingress = "connmark"
+                return
+            for dev in self.ifaces:
+                self.run(["tc", "qdisc", "del", "dev", dev, "ingress"], None, False)
+        for dev in self.ifaces:
+            self.run(["tc", "qdisc", "add", "dev", dev, "handle", "ffff:", "ingress"], None, True)
+            self.run(["tc", "filter", "add", "dev", dev, "parent", "ffff:", "protocol", "all", "prio", "1",
+                      "matchall", "action", "mirred", "egress", "redirect", "dev", IFB], None, True)
+        self.ingress = "ports"
+
+    # ---------- port-based classification ----------
+    def _port_filter_cmds(self, port: int, handle: int, add: bool) -> list[str]:
+        cmds = []
+        targets = []
+        if self.egress == "ports":
+            targets += [(dev, "src_port") for dev in self.ifaces]
+        if self.ingress == "ports":
+            targets.append((IFB, "dst_port"))
+        for dev, key in targets:
+            for proto, prio in (("ip", PORT_PRIO_V4), ("ipv6", PORT_PRIO_V6)):
+                if add:
+                    cmds.append(f"filter add dev {dev} parent 1: protocol {proto} prio {prio} handle {handle} "
+                                f"flower ip_proto tcp {key} {port} classid 1:4")
+                else:
+                    cmds.append(f"filter del dev {dev} parent 1: protocol {proto} prio {prio} handle {handle} flower")
+        return cmds
+
+    def sync_ports(self) -> None:
+        """Called often by the helper: keep the port filters in line with the core's connections."""
+        if not self.active or "ports" not in (self.egress, self.ingress):
+            return
+        now = core_ports(self.pid)
+        cmds: list[str] = []
+        for port in [p for p in self.ports if p not in now]:
+            cmds += self._port_filter_cmds(port, self.ports.pop(port), add=False)
+        for port in now - self.ports.keys():
+            self.ports[port] = self._next_handle
+            self._next_handle += 1
+            cmds += self._port_filter_cmds(port, self.ports[port], add=True)
+        if cmds:
+            self.run(["tc", "-force", "-batch", "-"], "\n".join(cmds) + "\n", False)
+
+    # ---------- changes / teardown ----------
+    def apply(self, profile: dict, outage: bool = False) -> None:
+        for dev in [*self.ifaces, IFB]:
+            self.run(["tc", "qdisc", "change", "dev", dev, "parent", "1:4", "handle", "40:", "netem",
+                      *netem_args(profile, outage)], None, True)
+
+    def _remove_iptables(self) -> None:
+        for ipt in ("iptables", "ip6tables"):
+            self.run([ipt, "-t", "mangle", "-D", "OUTPUT", "-m", "cgroup", "--path", CGROUP, "-m", "comment",
+                      "--comment", IPT_COMMENT, "-j", "MARK", "--set-xmark", f"{MARK}/0xffffffff"], None, False)
+
+    def cleanup(self, quiet: bool = False) -> list[str]:
+        """Remove everything we may have set up. Returns errors (ignored when quiet)."""
+        errors: list[str] = []
+
+        def run(cmd: list[str]) -> None:
+            r = self.run(cmd, None, False)
+            if r.returncode != 0 and not quiet:
+                errors.append(f"{' '.join(cmd)}: {(r.stderr or '').strip()}")
+
+        for dev in self.ifaces or self.default_interfaces():
+            run(["tc", "qdisc", "del", "dev", dev, "root"])
+            run(["tc", "qdisc", "del", "dev", dev, "ingress"])
+        run(["ip", "link", "del", IFB])
+        if self.egress in ("", "nft-cgroup"):
+            run(["nft", "delete", "table", "inet", NFT_TABLE])
+        if self.egress in ("", "xt-cgroup"):
+            self._remove_iptables()
+        cg = CG_ROOT / CGROUP
+        if cg.exists():
+            # move everything back (the core, plus anything it started meanwhile)
+            target = CG_ROOT / (self.orig_cgroup or "/").lstrip("/") / "cgroup.procs"
+            try:
+                for p in (cg / "cgroup.procs").read_text().split():
+                    try:
+                        target.write_text(p)
+                    except OSError:
+                        (CG_ROOT / "cgroup.procs").write_text(p)
+                cg.rmdir()
+            except OSError as e:
+                if not quiet:
+                    errors.append(f"cgroup {cg}: {e}")
+        self.active = False
+        self.ports.clear()
+        # first cleanup at setup runs before a method was chosen: keep "" so all methods get removed
+        if not quiet:
+            self.egress = self.ingress = ""
+        return errors
+
+
+def check_available() -> list[str]:
+    """What is missing for the Linux backend (checked without root)."""
+    import shutil
+
+    missing = []
+    for tool in ("tc", "ip", "pkexec"):
+        if not shutil.which(tool, path=SEARCH_PATH):
+            pkg = {"tc": "iproute2", "ip": "iproute2", "pkexec": "polkit (pkexec)"}[tool]
+            missing.append(f"{tool} ({pkg})")
+    return missing

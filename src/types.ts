@@ -216,3 +216,32 @@ export interface TestRun {
   config: RunConfig;
   results: { run: number; session_id: number | null; started: number; finished?: number; ok: boolean; steps: StepResult[] }[];
 }
+
+// ---------- packet simulation (Linux tc netem) ----------
+export interface NetSimProfile {
+  latency_ms: number; // added round-trip time
+  jitter_ms: number;
+  loss_pct: number; // per direction
+  burst: boolean;
+  burst_len: number;
+  dup_pct: number;
+  reorder_pct: number;
+  rate_kbit: number; // per direction, 0 = unlimited
+  outage_every_min_s: number;
+  outage_every_max_s: number;
+  outage_min_s: number;
+  outage_max_s: number;
+}
+
+export interface NetSimStatus {
+  available: boolean;
+  missing: string[];
+  running: boolean;
+  starting: boolean;
+  profile: NetSimProfile | null;
+  interfaces: string[];
+  mode: string;
+  outage_left_s: number;
+  error: string | null;
+  presets: Record<string, Partial<NetSimProfile>>;
+}

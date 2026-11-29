@@ -308,6 +308,22 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
             raise HTTPException(400, tr("Unknown profile: {name}", name=preset))
         return await core.throttle.set(preset, conditions)
 
+    # ---------- packet simulation (Linux tc netem via root helper) ----------
+    @app.get("/api/netsim")
+    def netsim_status() -> dict:
+        return core.netsim.status()
+
+    @app.put("/api/netsim")
+    async def netsim_apply(payload: dict = Body(...)) -> dict:
+        try:
+            return await core.netsim.apply(payload.get("profile") or {})
+        except RuntimeError as e:
+            raise HTTPException(409, str(e)) from e
+
+    @app.delete("/api/netsim")
+    async def netsim_stop() -> dict:
+        return await core.netsim.stop()
+
     # ---------- test automation (record + replay via CDP) ----------
     def _script_or_404(sid: int) -> dict:
         s = store.get_script(sid)

@@ -1,0 +1,222 @@
+"""Core side of the packet simulation: starts the root helper and talks to it.
+
+Linux only (tc netem). The helper is started with pkexec (password prompt) and connects back
+to a one-off local port with a random token. Closing PostScope closes the connection, which
+makes the helper remove everything.
+
+POSTSCOPE_NETSIM_DRYRUN=1 (tests): no pkexec/root, the helper only prints its commands.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import secrets
+import sys
+import time
+from pathlib import Path
+from typing import Awaitable, Callable
+
+from ..i18n import tr
+from .linux import check_available
+from .profile import PRESETS, normalize
+
+log = logging.getLogger("postscope.netsim")
+Broadcast = Callable[[dict], Awaitable[None]]
+CONNECT_TIMEOUT_S = 120  # time to type the password
+
+
+def _dry_run() -> bool:
+    return os.environ.get("POSTSCOPE_NETSIM_DRYRUN") == "1"
+
+
+class NetSim:
+    def __init__(self, broadcast: Broadcast | None = None):
+        self.broadcast = broadcast
+        self.profile: dict | None = None
+        self.running = False
+        self.starting = False
+        self.interfaces: list[str] = []
+        self.mode = ""  # how packets are selected, e.g. "out: nft-cgroup, in: connmark"
+        self.outage_until: float | None = None
+        self.error: str | None = None
+        self._proc: asyncio.subprocess.Process | None = None
+        self._writer: asyncio.StreamWriter | None = None
+        self._replies: asyncio.Queue[dict] = asyncio.Queue()
+        self._lock = asyncio.Lock()
+
+    # ---------- status ----------
+    def missing(self) -> list[str]:
+        if _dry_run():
+            return []
+        if not sys.platform.startswith("linux"):
+            return [tr("Linux only")]
+        return check_available()
+
+    def status(self) -> dict:
+        return {
+            "available": not self.missing(),
+            "missing": self.missing(),
+            "running": self.running,
+            "starting": self.starting,
+            "profile": self.profile,
+            "interfaces": self.interfaces,
+            "mode": self.mode,
+            "outage_left_s": round(self.outage_until - time.time(), 1) if self.outage_until and self.outage_until > time.time() else 0,
+            "error": self.error,
+            "presets": PRESETS,
+        }
+
+    async def _changed(self) -> None:
+        if self.broadcast:
+            await self.broadcast({"type": "netsim", "netsim": self.status()})
+
+    # ---------- helper process ----------
+    _helper_copy: str | None = None
+
+    def _helper_exe(self) -> str:
+        """The core binary for the root helper. Inside an AppImage it lives on a FUSE mount that
+        root can't access (no allow_other), so a copy in a normal temp dir is used instead."""
+        exe = sys.executable
+        if "/.mount_" in exe or os.environ.get("APPIMAGE"):
+            if not (self._helper_copy and os.path.exists(self._helper_copy)):
+                import shutil
+                import tempfile
+
+                d = tempfile.mkdtemp(prefix="postscope-helper-")
+                self._helper_copy = shutil.copy2(exe, os.path.join(d, "postscope-core"))
+                os.chmod(self._helper_copy, 0o755)
+            return self._helper_copy
+        return exe
+
+    def _helper_cmd(self, port: int, token: str) -> list[str]:
+        if getattr(sys, "frozen", False):
+            base = [self._helper_exe()]
+        else:
+            base = [sys.executable, str(Path(__file__).resolve().parents[2] / "run.py")]
+        cmd = [*base, "--netem-helper", "--ctl-port", str(port), "--token", token, "--pid", str(os.getpid())]
+        if _dry_run():
+            return [*cmd, "--dry-run"]
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            return cmd
+        return ["pkexec", *cmd]
+
+    async def _start_helper(self) -> None:
+        token = secrets.token_hex(16)
+        connected = asyncio.get_running_loop().create_future()
+
+        async def on_conn(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            try:
+                hello = json.loads((await asyncio.wait_for(reader.readline(), 10)) or b"{}")
+            except Exception:  # noqa: BLE001
+                writer.close()
+                return
+            if hello.get("hello") != token or connected.done():
+                writer.close()
+                return
+            connected.set_result((reader, writer))
+
+        server = await asyncio.start_server(on_conn, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        try:
+            self._proc = await asyncio.create_subprocess_exec(
+                *self._helper_cmd(port, token),
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=None if _dry_run() else asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            exited = asyncio.ensure_future(self._proc.wait())
+            done, _ = await asyncio.wait({connected, exited}, timeout=CONNECT_TIMEOUT_S, return_when=asyncio.FIRST_COMPLETED)
+            if connected not in done:
+                if exited in done:
+                    err = (await self._proc.stderr.read()).decode("utf-8", "replace").strip() if self._proc.stderr else ""
+                    code = self._proc.returncode
+                    if code in (126, 127) and not err:
+                        raise RuntimeError(tr("Authorization cancelled or not possible (pkexec)"))
+                    raise RuntimeError(tr("Helper ended (code {code}): {err}", code=code, err=err[-400:]))
+                self._proc.kill()
+                raise RuntimeError(tr("No password entered in time"))
+            reader, self._writer = connected.result()
+            asyncio.create_task(self._read_events(reader))
+        finally:
+            server.close()
+
+    async def _read_events(self, reader: asyncio.StreamReader) -> None:
+        while True:
+            line = await reader.readline()
+            if not line:
+                break
+            msg = json.loads(line)
+            if msg.get("event") == "outage":
+                self.outage_until = time.time() + msg.get("seconds", 0) if msg.get("active") else None
+                await self._changed()
+            elif msg.get("event") == "stopped":
+                if msg.get("errors"):
+                    self.error = "; ".join(msg["errors"])[:500]
+            else:
+                await self._replies.put(msg)
+        # helper gone
+        self.running = False
+        self.outage_until = None
+        self._writer = None
+        await self._changed()
+
+    async def _send(self, obj: dict) -> dict:
+        assert self._writer is not None
+        self._writer.write((json.dumps(obj) + "\n").encode())
+        await self._writer.drain()
+        return await asyncio.wait_for(self._replies.get(), 30)
+
+    # ---------- API ----------
+    async def apply(self, profile: dict) -> dict:
+        async with self._lock:
+            missing = self.missing()
+            if missing:
+                raise RuntimeError(tr("Packet simulation not available: {what}", what=", ".join(missing)))
+            self.error = None
+            prof = normalize(profile)
+            if self._writer is None:
+                self.starting = True
+                await self._changed()
+                try:
+                    await self._start_helper()
+                except Exception as e:  # noqa: BLE001
+                    self.error = str(e)
+                    raise
+                finally:
+                    self.starting = False
+            reply = await self._send({"cmd": "apply", "profile": prof})
+            if not reply.get("ok"):
+                self.error = reply.get("error")
+                await self._stop_locked()
+                raise RuntimeError(tr("Packet simulation could not be set up: {err}", err=self.error))
+            self.profile = prof
+            self.interfaces = reply.get("interfaces", [])
+            self.mode = reply.get("mode", "")
+            self.running = True
+            await self._changed()
+            return self.status()
+
+    async def stop(self) -> dict:
+        async with self._lock:
+            await self._stop_locked()
+            await self._changed()
+            return self.status()
+
+    async def _stop_locked(self) -> None:
+        if self._writer is not None:
+            try:
+                self._writer.write(b'{"cmd": "stop"}\n')
+                await self._writer.drain()
+            except Exception:  # noqa: BLE001
+                pass
+        if self._proc is not None:
+            try:
+                await asyncio.wait_for(self._proc.wait(), 15)
+            except asyncio.TimeoutError:
+                log.warning("netsim helper did not exit")
+        self._proc = None
+        self._writer = None
+        self.running = False
+        self.outage_until = None

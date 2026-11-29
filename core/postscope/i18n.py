@@ -84,6 +84,13 @@ DE: dict[str, str] = {
     "Already running (recording or replay)": "Läuft bereits (Aufnahme oder Abspielen)",
     "The script has no steps": "Das Skript hat keine Schritte",
     'Test "{name}" – run {r}/{n}': "Test „{name}“ – Lauf {r}/{n}",
+    # ---------- packet simulation ----------
+    "Linux only": "nur Linux",
+    "Authorization cancelled or not possible (pkexec)": "Berechtigung abgebrochen oder nicht möglich (pkexec)",
+    "Helper ended (code {code}): {err}": "Helfer beendet (Code {code}): {err}",
+    "No password entered in time": "Kein Passwort rechtzeitig eingegeben",
+    "Packet simulation not available: {what}": "Paket-Simulation nicht verfügbar: {what}",
+    "Packet simulation could not be set up: {err}": "Paket-Simulation konnte nicht eingerichtet werden: {err}",
     # ---------- export report ----------
     "PostScope report": "PostScope-Bericht",
     "masked": "maskiert",

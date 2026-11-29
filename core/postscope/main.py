@@ -17,6 +17,7 @@ from .automation import Automation
 from .capture import Capture
 from .config import APP_NAME, VERSION, Config, default_data_dir
 from .i18n import set_language
+from .netsim import NetSim
 from .intercept import Interceptor
 from .rules import Rules
 from .store import Store
@@ -39,6 +40,7 @@ class Core:
         self.rules = Rules(self.store, self.config, self.interceptor, self.hub.broadcast)
         self.automation = Automation(self.store, lambda: int(self.config["browser"].get("cdp_port") or 0),
                                      self.hub.broadcast, lambda: self.hub.broadcast({"type": "sessions"}))
+        self.netsim = NetSim(self.hub.broadcast)
         self.throttle = Throttle(lambda: int(self.config["browser"].get("cdp_port") or 0), self.hub.broadcast)
         self.master: DumpMaster | None = None
         self.proxy_running = False
@@ -116,7 +118,18 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--proxy-port", type=int, default=None)
     p.add_argument("--api-port", type=int, default=None)
     p.add_argument("--watch-stdin", action="store_true", help="Beenden wenn stdin geschlossen wird (Sidecar)")
+    # internal: root helper for the packet simulation (started via pkexec by the core itself)
+    p.add_argument("--netem-helper", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--ctl-port", type=int, help=argparse.SUPPRESS)
+    p.add_argument("--token", help=argparse.SUPPRESS)
+    p.add_argument("--pid", type=int, help=argparse.SUPPRESS)
+    p.add_argument("--dry-run", action="store_true", help=argparse.SUPPRESS)
     args = p.parse_args(argv)
+
+    if args.netem_helper:
+        from .netsim.helper import helper_main
+
+        sys.exit(helper_main(args.ctl_port, args.token, args.pid, args.dry_run))
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     logging.getLogger("mitmproxy.proxy.server").setLevel(logging.WARNING)

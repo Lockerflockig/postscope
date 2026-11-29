@@ -3,11 +3,12 @@ import { nextTick, onMounted, ref, watch } from "vue";
 import { initApi, waitForCore } from "./api";
 import { t } from "./i18n";
 import { isInterceptPopout, startHeartbeat } from "./util/popout";
-import { closeDialog, dialog, loadAutomation, loadIntercepts, loadRules, loadThrottle, loadSessions, loadSettings, loadStatus, startLive, state } from "./state";
+import { closeDialog, dialog, loadAutomation, loadNetSim, loadIntercepts, loadRules, loadThrottle, loadSessions, loadSettings, loadStatus, startLive, state } from "./state";
 import RulesDialog from "./components/RulesDialog.vue";
 import InterceptPanel from "./components/InterceptPanel.vue";
 import ExportDialog from "./components/ExportDialog.vue";
 import AutomationPanel from "./components/AutomationPanel.vue";
+import NetSimDialog from "./components/NetSimDialog.vue";
 import TopBar from "./components/TopBar.vue";
 import EndpointList from "./components/EndpointList.vue";
 import FlowList from "./components/FlowList.vue";
@@ -96,6 +97,7 @@ onMounted(async () => {
     await loadIntercepts();
     await loadThrottle();
     await loadAutomation();
+    await loadNetSim();
     if (isInterceptPopout) {
       startHeartbeat();
       document.title = "PostScope – " + t("Held");
@@ -140,6 +142,7 @@ onMounted(async () => {
     <RulesDialog v-if="state.showRules" />
     <ExportDialog v-if="state.showExport" />
     <AutomationPanel v-if="state.showAutomation" />
+    <NetSimDialog v-if="state.showNetSim" />
     <InterceptPanel v-if="state.showIntercepts && state.intercepts.length" />
     <div v-if="state.lightbox" class="lightbox" @click="state.lightbox = null">
       <img :src="state.lightbox" />

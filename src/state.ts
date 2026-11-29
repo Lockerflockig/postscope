@@ -2,7 +2,7 @@ import { computed, reactive } from "vue";
 import { api, connectWs } from "./api";
 import { i18n, setLang } from "./i18n";
 import { isInterceptPopout, popoutAlive } from "./util/popout";
-import type { AutomationStatus, FlowSummary, Intercept, Rule, Session, Settings, Status, TestScript, ThrottleStatus } from "./types";
+import type { AutomationStatus, FlowSummary, Intercept, NetSimStatus, Rule, Session, Settings, Status, TestScript, ThrottleStatus } from "./types";
 
 interface Toast {
   id: number;
@@ -34,6 +34,9 @@ export const state = reactive({
   showIntercepts: false,
   showExport: false,
   showAutomation: false,
+  showNetSim: false,
+  netsim: { available: false, missing: [], running: false, starting: false, profile: null, interfaces: [], mode: "",
+    outage_left_s: 0, error: null, presets: {} } as NetSimStatus,
   automation: { mode: "idle", script_id: null, progress: null, error: null } as AutomationStatus,
   scripts: [] as TestScript[],
   runFinished: 0, // bumps when a test run ends -> panel reloads results
@@ -94,6 +97,10 @@ export async function loadAutomation(): Promise<void> {
   state.scripts = r.scripts;
 }
 
+export async function loadNetSim(): Promise<void> {
+  state.netsim = await api.get<NetSimStatus>("/api/netsim");
+}
+
 export async function loadRules(): Promise<void> {
   state.rules = (await api.get<{ rules: Rule[] }>("/api/rules")).rules;
 }
@@ -141,6 +148,7 @@ export function startLive(): void {
       else if (msg.type === "rules") state.rules = msg.rules;
       else if (msg.type === "intercepts") setIntercepts(msg.intercepts);
       else if (msg.type === "throttle") state.throttle = msg.throttle;
+      else if (msg.type === "netsim") state.netsim = msg.netsim;
       else if (msg.type === "automation") {
         state.automation = msg.automation;
         if (msg.steps) {
