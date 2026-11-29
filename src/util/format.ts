@@ -45,3 +45,8 @@ export function statusClass(status: number | null, error: string | null): string
   if (status >= 300) return "st-redir";
   return "st-ok";
 }
+
+// CSS class for a method label ("WS↑"/"WS↓" share one class)
+export function methodClass(method: string): string {
+  return method.startsWith("WS") ? "m-WS" : "m-" + method;
+}

@@ -40,6 +40,16 @@ def body_view(data: bytes | None, ctype: str, truncated: bool = False) -> dict:
 
     text = _is_text(data)
 
+    # socket.io frame: 42["event", {...}] -> JSON tree of the payload
+    if text is not None and "socketio" in ctype_l:
+        from .ws import strip_socketio
+
+        prefix, payload = strip_socketio(text)
+        try:
+            return {**base, "kind": "json", "data": json.loads(payload), "text": text, "prefix": prefix}
+        except ValueError:
+            pass
+
     # JSON (also when content-type lies)
     if text is not None and ("json" in ctype_l or text.lstrip()[:1] in ("{", "[")):
         try:

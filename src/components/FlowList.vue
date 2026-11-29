@@ -1,10 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
 import { state, visibleFlows } from "../state";
-import { fmtBytes, fmtDuration, fmtTime, statusClass } from "../util/format";
+import { fmtBytes, fmtDuration, fmtTime, methodClass, statusClass } from "../util/format";
 
 const scroller = ref<HTMLElement | null>(null);
 const highlightRepeats = computed(() => state.settings?.repeat?.highlight ?? true);
+// WebSocket endpoints end with " · <message label>" (e.g. "type:subscribe")
+const wsLabel = (endpoint: string) => {
+  const i = endpoint.lastIndexOf(" · ");
+  return i >= 0 ? endpoint.slice(i + 3) : "";
+};
 
 watch(
   () => visibleFlows.value.length,
@@ -43,11 +48,13 @@ function onKey(e: KeyboardEvent) {
         @click="state.selectedId = f.id">
         <span class="dim" :title="highlightRepeats && f.repeat ? 'Wiederholung: gleicher Inhalt wie #' + f.prev_id : undefined">{{ f.id }}</span>
         <span class="mono">{{ fmtTime(f.ts) }}</span>
-        <span class="method" :class="'m-' + f.method">{{ f.method }}</span>
+        <span class="method" :class="methodClass(f.method)">{{ f.method }}</span>
         <span class="path" :title="f.host + f.path + (f.query ? '?' + f.query : '')">
-          {{ f.path }}<span v-if="f.query" class="dim">?{{ f.query }}</span>
+          <template v-if="f.kind === 'ws' && wsLabel(f.endpoint)"><span class="m-WS">{{ wsLabel(f.endpoint) }}</span> <span class="dim">{{ f.path }}</span></template>
+          <template v-else>{{ f.path }}<span v-if="f.query" class="dim">?{{ f.query }}</span></template>
         </span>
-        <span :class="statusClass(f.status, f.error)">{{ f.error ? "ERR" : f.status ?? "…" }}</span>
+        <span v-if="f.kind === 'ws'" class="dim">ws</span>
+        <span v-else :class="statusClass(f.status, f.error)">{{ f.error ? "ERR" : f.status ?? "…" }}</span>
         <span class="num">{{ fmtDuration(f.duration_ms) }}</span>
         <span class="num">{{ fmtBytes(f.req_size) }}</span>
         <span class="num" :title="f.prev_id ? 'seit #' + f.prev_id : 'erster Request dieses Endpunkts'">

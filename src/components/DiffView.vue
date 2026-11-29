@@ -24,6 +24,9 @@ async function loadHistory() {
 }
 
 watch(() => props.flow.id, loadHistory, { immediate: true });
+watch(() => props.flow.kind, (k) => {
+  if (k === "ws") part.value = "request";
+}, { immediate: true });
 watch(otherId, async (id) => {
   other.value = id === null ? null : ((await run(() => api.get<FlowDetail>(`/api/flows/${id}`))) ?? null);
 }, { immediate: true });
@@ -53,7 +56,10 @@ function label(h: HistoryEntry) {
           <option v-for="h in history" :key="h.id" :value="h.id">{{ label(h) }}</option>
         </select>
       </label>
-      <select v-model="part">
+      <select v-if="flow.kind === 'ws'" v-model="part">
+        <option value="request">Nachricht</option>
+      </select>
+      <select v-else v-model="part">
         <option value="request">Request-Body</option>
         <option value="response">Response-Body</option>
         <option value="req_headers">Request-Header</option>

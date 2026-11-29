@@ -162,6 +162,7 @@ export const visibleFlows = computed(() => {
       f.path.toLowerCase().includes(q) ||
       f.host.toLowerCase().includes(q) ||
       f.query.toLowerCase().includes(q) ||
+      (f.kind === "ws" && f.endpoint.toLowerCase().includes(q)) ||
       String(f.status ?? "").includes(q) ||
       String(f.id) === q
     );

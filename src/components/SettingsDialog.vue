@@ -64,6 +64,19 @@ async function save() {
           <textarea v-model="exclude" rows="2" placeholder="/telemetry&#10;*google-analytics*" />
         </div>
         <label class="check"><input v-model="s.capture.store_responses" type="checkbox" /> Responses speichern</label>
+        <label class="check"><input v-model="s.capture.websocket" type="checkbox" /> WebSocket-Nachrichten mitschneiden (ws/wss)</label>
+        <template v-if="s.capture.websocket">
+          <div class="field inline">
+            <span>Richtung</span>
+            <select v-model="s.capture.ws_directions">
+              <option value="both">beide</option>
+              <option value="client">nur Browser → Server</option>
+              <option value="server">nur Server → Browser</option>
+            </select>
+          </div>
+          <label class="check"><input v-model="s.capture.ws_skip_ping" type="checkbox" /> Ping/Pong/Heartbeat-Nachrichten überspringen</label>
+          <small>Für WebSockets gelten Einschließen/Ausschließen (auf die Socket-URL), aber nicht die Methoden.</small>
+        </template>
         <div class="field inline">
           <span>Max. Body-Größe (MB)</span>
           <input type="number" min="1" :value="s.capture.max_body_bytes / 1048576"

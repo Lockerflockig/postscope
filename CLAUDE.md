@@ -35,6 +35,7 @@ Vue-UI (src/)                       spricht nur HTTP/WS mit dem Kern
 | `core/postscope/store.py` | Schema, Sessions, Flows, `prev_id` (Vorgänger gleicher Endpunkt in derselben Session), History über alle Sessions |
 | `core/postscope/capture.py` | Filter (`flow_matches`), Endpunkt-Normalisierung, Request/Response/Error-Hooks |
 | `core/postscope/fingerprint.py` | Request-Fingerprint (Body + Query, ohne ignorierte Felder/Timestamps) → `repeat` in Flow-Summaries; Spalte `req_fp`, wird bei geänderten `repeat`-Settings neu berechnet (WS `flows_changed`) |
+| `core/postscope/ws.py` | WebSocket: Nachrichtenart (`type`/`event`/…, socket.io), Ping-Erkennung. Hook `websocket_message` in capture.py speichert jede Nachricht als Flow mit `kind='ws'`, `ws_conn`, Methode `WS↑`/`WS↓`, Endpunkt `WS↑ host/pfad · <art>` |
 | `core/postscope/bodies.py` | Body → `{kind: json|form|multipart|text|image|binary|empty|not_stored|pending, ...}` |
 | `core/postscope/browser.py` | Browser-Erkennung pro OS, Start mit Testprofil, SPKI-Hash, Firefox user.js + certutil |
 | `core/postscope/api.py` | REST + WS, Hub für Broadcasts |

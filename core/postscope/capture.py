@@ -10,6 +10,7 @@ from mitmproxy import http
 
 from .config import Config
 from .fingerprint import fingerprint
+from .ws import classify, is_ping
 from .store import Store
 
 # Path segments that look like IDs get replaced by {id} so that
@@ -49,9 +50,10 @@ def _match_one(pattern: str, url: str, host_path: str) -> bool:
     return fnmatch.fnmatchcase(host_path, pattern) or fnmatch.fnmatchcase(url, pattern)
 
 
-def flow_matches(cfg: dict, method: str, url: str, host_path: str) -> bool:
+def flow_matches(cfg: dict, method: str | None, url: str, host_path: str) -> bool:
+    """method=None skips the method filter (WebSocket messages)."""
     methods = [m.upper() for m in cfg.get("methods", []) if m]
-    if methods and method.upper() not in methods:
+    if method is not None and methods and method.upper() not in methods:
         return False
     include = [p for p in cfg.get("include", []) if p.strip()]
     exclude = [p for p in cfg.get("exclude", []) if p.strip()]
@@ -151,6 +153,64 @@ class Capture:
         )
         if summary:
             await self.broadcast({"type": "flow", "flow": summary})
+
+    async def websocket_message(self, flow: http.HTTPFlow) -> None:
+        ws = flow.websocket
+        if ws is None or not ws.messages:
+            return
+        msg = ws.messages[-1]
+        try:
+            await self._ws_message(flow, msg)
+        finally:
+            # mitmproxy keeps every message of a socket in memory; we stored it, keep only the last
+            if len(ws.messages) > 1:
+                del ws.messages[:-1]
+
+    async def _ws_message(self, flow: http.HTTPFlow, msg) -> None:
+        cap = self.config["capture"]
+        if not cap.get("enabled", True) or not cap.get("websocket", True):
+            return
+        dirs = cap.get("ws_directions", "both")
+        if (dirs == "client" and not msg.from_client) or (dirs == "server" and msg.from_client):
+            return
+        req = flow.request
+        if req.host in ("127.0.0.1", "localhost") and req.port == self.config["api_port"]:
+            return
+        path_only, _, query = req.path.partition("?")
+        if not flow_matches(cap, None, req.pretty_url, f"{req.pretty_host}{path_only}"):
+            return
+        content = msg.content or b""
+        if cap.get("ws_skip_ping", True) and is_ping(content, msg.is_text):
+            return
+
+        limit = cap.get("max_body_bytes", 20 * 1024 * 1024)
+        body, size, truncated = (content[:limit], len(content), True) if len(content) > limit else (content, len(content), False)
+        ctype, label = classify(content, msg.is_text)
+        method = "WS↑" if msg.from_client else "WS↓"
+        endpoint = f"{method} {req.pretty_host}{normalize_path(path_only)}" + (f" · {label}" if label else "")
+        summary = self.store.insert_request(
+            {
+                "ts": msg.timestamp or time.time(),
+                "method": method,
+                "scheme": "wss" if req.scheme == "https" else "ws",
+                "host": req.pretty_host,
+                "port": req.port,
+                "path": path_only,
+                "query": query,
+                "endpoint": endpoint,
+                "http_version": req.http_version,
+                "headers": _headers(req.headers),
+                "resp_headers": _headers(flow.response.headers) if flow.response else [],
+                "ctype": ctype,
+                "body": body,
+                "size": size,
+                "truncated": truncated,
+                "fp": fingerprint(body, ctype, query, self.config["repeat"]),
+                "kind": "ws",
+                "ws_conn": flow.id,
+            }
+        )
+        await self.broadcast({"type": "flow", "flow": summary})
 
     async def error(self, flow: http.HTTPFlow) -> None:
         fid = flow.metadata.get("postscope_id")

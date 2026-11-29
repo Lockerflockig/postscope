@@ -51,6 +51,16 @@ Debugging- und Analyse-Tool für HTTP-Verkehr eines Test-Browsers: gezielt mitle
 - [ ] Snap-Browser (Ubuntu) können Profile in versteckten Ordnern (`~/.local/...`) nicht lesen → Hinweis in UI oder Profil-Standardpfad außerhalb von Dot-Ordnern
 - [ ] Favicon / Fenster-Icon prüfen
 
+## WebSocket-Mitschnitt ✅
+
+- [x] `websocket_message`-Hook: jede Nachricht als eigene Zeile (`kind = ws`, Methode `WS↑` Browser→Server / `WS↓` Server→Browser)
+- [x] Endpunkt = Socket-URL + Nachrichtenart (`type`/`event`/`op`/… bzw. socket.io-Eventname) → Diff/Δt/Wiederholungen pro Nachrichtenart
+- [x] socket.io-Frames (`42[...]`) als JSON, Binär als Hex, Handshake-Header im Tab „Verbindung“
+- [x] Settings: an/aus, Richtung, Ping/Pong/Heartbeat überspringen; Einschließen/Ausschließen gelten für die Socket-URL
+- [x] Speicher: mitmproxy behält nur die letzte Nachricht pro Socket (lange Verbindungen)
+- [ ] Getestet nur mit `ws://` lokal; `wss://` über echten Browser noch prüfen
+- [ ] Später (Phase 2): WS-Nachrichten intercepten/blocken
+
 ## Phase 2 – Manipulation + Export
 
 **Regel-Engine** (pro Endpunkt-Muster, Reihenfolge, an/aus, in DB):

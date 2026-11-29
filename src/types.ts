@@ -20,6 +20,7 @@ export interface FlowSummary {
   prev_id: number | null;
   dt_prev_ms: number | null;
   repeat: boolean; // same body/query as the previous request of this endpoint
+  kind: "http" | "ws"; // ws = one WebSocket message (method "WS↑" client→server, "WS↓" server→client)
 }
 
 export type BodyKind =
@@ -43,6 +44,7 @@ export interface FlowDetail extends FlowSummary {
   resp_ts: number | null;
   req_truncated: number;
   resp_truncated: number;
+  ws_conn: string | null;
   request_body: BodyView;
   response_body: BodyView;
 }
@@ -65,6 +67,9 @@ export interface Settings {
     include: string[];
     exclude: string[];
     store_responses: boolean;
+    websocket: boolean;
+    ws_directions: "both" | "client" | "server";
+    ws_skip_ping: boolean;
     max_body_bytes: number;
   };
   browser: { kind: "chromium" | "firefox"; path: string; profile_dir: string; extra_args: string; start_url: string };

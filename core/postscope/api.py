@@ -170,7 +170,9 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
         req_body = f.pop("req_body")
         resp_body = f.pop("resp_body")
         f["request_body"] = body_view(req_body, f["req_ctype"], bool(f["req_truncated"]))
-        if f["status"] is None and f["error"] is None:
+        if f["kind"] == "ws":
+            f["response_body"] = {"kind": "empty"}
+        elif f["status"] is None and f["error"] is None:
             f["response_body"] = {"kind": "pending"}
         else:
             f["response_body"] = body_view(resp_body, f["resp_ctype"] or "", bool(f["resp_truncated"]))

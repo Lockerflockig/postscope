@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { endpoints, state } from "../state";
+import { methodClass } from "../util/format";
 
 function split(ep: string) {
   const i = ep.indexOf(" ");
@@ -21,7 +22,7 @@ function split(ep: string) {
         :class="{ active: state.endpointFilter === e.endpoint }" :title="e.endpoint"
         @click="state.endpointFilter = e.endpoint">
         <div class="ep-main">
-          <span class="method" :class="'m-' + split(e.endpoint).method">{{ split(e.endpoint).method }}</span>
+          <span class="method" :class="methodClass(split(e.endpoint).method)">{{ split(e.endpoint).method }}</span>
           <span class="ep-path">{{ split(e.endpoint).path }}</span>
         </div>
         <div class="ep-sub">

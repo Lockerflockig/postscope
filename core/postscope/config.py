@@ -24,6 +24,10 @@ DEFAULTS: dict[str, Any] = {
         "include": [],
         "exclude": [],
         "store_responses": True,
+        # WebSocket messages (include/exclude apply to the socket URL, methods don't)
+        "websocket": True,
+        "ws_directions": "both",  # both | client | server
+        "ws_skip_ping": True,
         "max_body_bytes": 20 * 1024 * 1024,
     },
     "browser": {

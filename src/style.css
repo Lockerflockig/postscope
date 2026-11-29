@@ -97,7 +97,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 
 .method { font-family: var(--mono); font-weight: 600; font-size: 11px; }
-.m-GET { color: var(--ok); } .m-POST { color: var(--accent); } .m-PUT, .m-PATCH { color: var(--warn); } .m-DELETE { color: var(--err); }
+.m-GET { color: var(--ok); } .m-POST { color: var(--accent); } .m-PUT, .m-PATCH { color: var(--warn); } .m-DELETE { color: var(--err); } .m-WS { color: #e0a3ff; }
 .st-ok { color: var(--ok); } .st-warn { color: var(--warn); } .st-err { color: var(--err); } .st-redir { color: var(--redir); } .st-pending { color: var(--dim); }
 
 /* ---------- detail ---------- */

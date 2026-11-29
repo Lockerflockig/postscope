@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 
 SUMMARY_COLS = (
     "id, session_id, ts, method, scheme, host, port, path, query, endpoint, "
-    "req_ctype, req_size, status, reason, resp_ctype, resp_size, duration_ms, error, prev_id"
+    "req_ctype, req_size, status, reason, resp_ctype, resp_size, duration_ms, error, prev_id, kind"
 )
 
 
@@ -70,6 +70,11 @@ class Store:
         cols = {r["name"] for r in self.db.execute("PRAGMA table_info(flows)").fetchall()}
         if "req_fp" not in cols:
             self.db.execute("ALTER TABLE flows ADD COLUMN req_fp TEXT")
+        if "kind" not in cols:
+            self.db.execute("ALTER TABLE flows ADD COLUMN kind TEXT NOT NULL DEFAULT 'http'")
+        if "ws_conn" not in cols:
+            # mitmproxy flow id of the WebSocket connection a message belongs to
+            self.db.execute("ALTER TABLE flows ADD COLUMN ws_conn TEXT")
 
     def get_meta(self, key: str) -> str | None:
         row = self.db.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
@@ -163,8 +168,9 @@ class Store:
         ).fetchone()
         cur = self.db.execute(
             "INSERT INTO flows(session_id, ts, method, scheme, host, port, path, query, endpoint, "
-            "http_version, req_headers, req_ctype, req_body, req_size, req_truncated, prev_id, req_fp) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "http_version, req_headers, req_ctype, req_body, req_size, req_truncated, prev_id, req_fp, "
+            "kind, ws_conn, resp_headers) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 sid,
                 data["ts"],
@@ -183,6 +189,9 @@ class Store:
                 int(data["truncated"]),
                 prev["id"] if prev else None,
                 data.get("fp"),
+                data.get("kind", "http"),
+                data.get("ws_conn"),
+                json.dumps(data["resp_headers"]) if data.get("resp_headers") is not None else None,
             ),
         )
         self.db.commit()
