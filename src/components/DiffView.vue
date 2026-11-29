@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { api } from "../api";
+import { t } from "../i18n";
 import { run } from "../state";
 import type { FlowDetail, HistoryEntry } from "../types";
 import { comparable, diff, headersToObject, lineDiff, totalChanges } from "../util/diff";
@@ -51,7 +52,7 @@ watch(otherId, async (id) => {
   if (id === ORIGINAL) other.value = originalFlow.value;
   else other.value = id === null ? null : ((await run(() => api.get<FlowDetail>(`/api/flows/${id}`))) ?? null);
 }, { immediate: true });
-const leftLabel = computed(() => (otherId.value === ORIGINAL ? "Original" : `#${other.value?.id}`));
+const leftLabel = computed(() => (otherId.value === ORIGINAL ? t("Original") : `#${other.value?.id}`));
 
 function pick(f: FlowDetail, p: Part): unknown {
   if (p === "request") return comparable(f.request_body);
@@ -85,39 +86,39 @@ const dt = computed(() => (other.value && otherId.value !== ORIGINAL ? (props.fl
 
 function label(h: HistoryEntry) {
   const own = h.session_id === props.flow.session_id ? "" : ` · ${h.session_name}`;
-  return `#${h.id} · ${fmtDateTime(h.ts * 1000)} · ${h.status ?? "…"}${own}${h.id === props.flow.prev_id ? " (Vorgänger)" : ""}`;
+  return `#${h.id} · ${fmtDateTime(h.ts * 1000)} · ${h.status ?? "…"}${own}${h.id === props.flow.prev_id ? " (" + t("previous") + ")" : ""}`;
 }
 </script>
 
 <template>
   <div class="diffview">
     <div class="body-bar">
-      <label>Vergleich mit
+      <label>{{ t("Compare with") }}
         <select v-model="otherId">
-          <option v-if="hasOriginal" :value="ORIGINAL">Original (vor der Bearbeitung beim Anhalten)</option>
-          <option v-if="!history.length && !hasOriginal" :value="null">– kein früherer Request dieses Endpunkts –</option>
+          <option v-if="hasOriginal" :value="ORIGINAL">{{ t("Original (before editing while held)") }}</option>
+          <option v-if="!history.length && !hasOriginal" :value="null">– {{ t("no earlier request of this endpoint") }} –</option>
           <option v-for="h in history" :key="h.id" :value="h.id">{{ label(h) }}</option>
         </select>
       </label>
       <select v-if="flow.kind === 'ws'" v-model="part">
-        <option value="request">Nachricht</option>
+        <option value="request">{{ t("Message") }}</option>
       </select>
       <select v-else v-model="part">
-        <option value="request">Request-Body</option>
-        <option value="response">Response-Body</option>
-        <option value="req_headers">Request-Header</option>
-        <option value="resp_headers">Response-Header</option>
+        <option value="request">{{ t("Request body") }}</option>
+        <option value="response">{{ t("Response body") }}</option>
+        <option value="req_headers">{{ t("Request headers") }}</option>
+        <option value="resp_headers">{{ t("Response headers") }}</option>
       </select>
-      <label><input v-model="onlyChanges" type="checkbox" /> nur Änderungen</label>
+      <label><input v-model="onlyChanges" type="checkbox" /> {{ t("changes only") }}</label>
       <span class="spacer" />
       <span v-if="dt !== null" class="badge ts">Δt {{ fmtDuration(dt) }}</span>
-      <span v-if="result" class="badge chg">{{ totalChanges(result) }} Änderungen</span>
-      <span v-else-if="lines" class="badge chg">{{ lineChanges }} geänderte Zeilen</span>
+      <span v-if="result" class="badge chg">{{ t("{n} changes", { n: totalChanges(result) }) }}</span>
+      <span v-else-if="lines" class="badge chg">{{ t("{n} changed lines", { n: lineChanges }) }}</span>
     </div>
-    <div v-if="!other" class="empty">Kein Vergleichs-Request vorhanden.</div>
+    <div v-if="!other" class="empty">{{ t("No request to compare with.") }}</div>
     <div v-else-if="lines" class="tree linediff">
       <div class="legend dim">
-        <span class="removed">− entfernt</span> <span class="added">+ neu</span> · links {{ leftLabel }}, rechts #{{ flow.id }}
+        <span class="removed">− {{ t("removed") }}</span> <span class="added">+ {{ t("new") }}</span> · {{ t("left {a}, right #{b}", { a: leftLabel, b: flow.id }) }}
       </div>
       <div v-for="(l, i) in shownLines" :key="i" class="lrow" :class="l.op">
         <span class="ln">{{ l.a ?? "" }}</span><span class="ln">{{ l.b ?? "" }}</span>
@@ -127,8 +128,8 @@ function label(h: HistoryEntry) {
     </div>
     <div v-else-if="result" class="tree">
       <div class="legend dim">
-        <span class="removed">− entfernt</span> <span class="added">+ neu</span> <span class="changed">~ geändert</span>
-        · links {{ leftLabel }}, rechts #{{ flow.id }}
+        <span class="removed">− {{ t("removed") }}</span> <span class="added">+ {{ t("new") }}</span> <span class="changed">~ {{ t("changed") }}</span>
+        · {{ t("left {a}, right #{b}", { a: leftLabel, b: flow.id }) }}
       </div>
       <DiffNode :node="result" :depth="0" :only-changes="onlyChanges" />
     </div>

@@ -106,6 +106,11 @@ class Store:
         if "rules" not in cols:
             # JSON list of rule names (+ detail) that changed this flow
             self.db.execute("ALTER TABLE flows ADD COLUMN rules TEXT")
+        rcols = {r["name"] for r in self.db.execute("PRAGMA table_info(rules)").fetchall()}
+        if "max_hits" not in rcols:
+            # rule switches itself off after this many hits (0 = unlimited)
+            self.db.execute("ALTER TABLE rules ADD COLUMN max_hits INTEGER NOT NULL DEFAULT 0")
+            self.db.execute("ALTER TABLE rules ADD COLUMN hits INTEGER NOT NULL DEFAULT 0")
         if "comment" not in cols:
             # free text note per request (shown in detail view, exported in reports)
             self.db.execute("ALTER TABLE flows ADD COLUMN comment TEXT")
@@ -185,22 +190,28 @@ class Store:
         return [self._rule_row(r) for r in rows]
 
     def save_rule(self, rule: dict, rid: int | None = None) -> int:
+        # saving (incl. switching on again) resets the hit counter
         vals = (rule["name"], int(rule["enabled"]), json.dumps(rule["methods"]), rule["pattern"],
-                rule["phase"], rule["action"], json.dumps(rule["params"]))
+                rule["phase"], rule["action"], json.dumps(rule["params"]), int(rule.get("max_hits") or 0))
         if rid is None:
             pos = self.db.execute("SELECT COALESCE(MAX(position), 0) + 1 FROM rules").fetchone()[0]
             cur = self.db.execute(
-                "INSERT INTO rules(name, enabled, methods, pattern, phase, action, params, position) "
-                "VALUES(?,?,?,?,?,?,?,?)", (*vals, pos))
+                "INSERT INTO rules(name, enabled, methods, pattern, phase, action, params, max_hits, hits, position) "
+                "VALUES(?,?,?,?,?,?,?,?,0,?)", (*vals, pos))
             rid = cur.lastrowid
         else:
             cur = self.db.execute(
-                "UPDATE rules SET name=?, enabled=?, methods=?, pattern=?, phase=?, action=?, params=? WHERE id=?",
-                (*vals, rid))
+                "UPDATE rules SET name=?, enabled=?, methods=?, pattern=?, phase=?, action=?, params=?, max_hits=?, hits=0 "
+                "WHERE id=?", (*vals, rid))
             if cur.rowcount == 0:
                 raise KeyError(rid)
         self.db.commit()
         return rid
+
+    def record_rule_hit(self, rid: int, hits: int, disable: bool) -> None:
+        self.db.execute("UPDATE rules SET hits=?, enabled=CASE WHEN ? THEN 0 ELSE enabled END WHERE id=?",
+                        (hits, int(disable), rid))
+        self.db.commit()
 
     def delete_rule(self, rid: int) -> None:
         self.db.execute("DELETE FROM rules WHERE id=?", (rid,))

@@ -60,7 +60,7 @@ export function comparable(body: { kind: string; data?: unknown; text?: string; 
   if (!body) return undefined;
   if (body.data !== undefined) return body.data;
   if (body.text !== undefined) return body.text;
-  if (body.base64 !== undefined) return `<binär ${body.base64.length} b64-Zeichen>`;
+  if (body.base64 !== undefined) return `<binary ${body.base64.length} b64 chars>`;
   return `<${body.kind}>`;
 }
 

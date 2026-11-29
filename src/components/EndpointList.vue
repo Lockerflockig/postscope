@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { endpoints, state } from "../state";
 import { methodClass } from "../util/format";
+import { t } from "../i18n";
 
 function split(ep: string) {
   const i = ep.indexOf(" ");
@@ -12,10 +13,10 @@ function split(ep: string) {
 
 <template>
   <aside class="pane endpoints">
-    <div class="pane-head">Endpunkte</div>
+    <div class="pane-head">{{ t("Endpoints") }}</div>
     <div class="list">
       <div class="ep" :class="{ active: state.endpointFilter === null }" @click="state.endpointFilter = null">
-        <span class="ep-path">Alle</span>
+        <span class="ep-path">{{ t("All") }}</span>
         <span class="count">{{ state.flows.length }}</span>
       </div>
       <div v-for="e in endpoints" :key="e.endpoint" class="ep"
@@ -31,7 +32,7 @@ function split(ep: string) {
         </div>
       </div>
       <div v-if="!endpoints.length" class="empty">
-        Noch keine Requests.<br />Browser starten und Seite aufrufen.
+        {{ t("No requests yet.") }}<br />{{ t("Launch the browser and open a page.") }}
       </div>
     </div>
   </aside>

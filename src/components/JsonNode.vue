@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../i18n";
 import { computed, ref } from "vue";
 import ValueView from "./ValueView.vue";
 
@@ -21,7 +22,7 @@ const open = ref(props.depth < props.expandDepth);
       <span v-if="k !== undefined" class="colon">:</span>
       <template v-if="isContainer">
         <span class="brace">{{ isArray ? "[" : "{" }}</span>
-        <span v-if="!open" class="dim"> {{ entries.length }} {{ isArray ? "Einträge" : "Felder" }} </span>
+        <span v-if="!open" class="dim"> {{ isArray ? t("{n} entries", { n: entries.length }) : t("{n} fields", { n: entries.length }) }} </span>
         <span v-if="!open" class="brace">{{ isArray ? "]" : "}" }}</span>
       </template>
       <ValueView v-else :v="v" />

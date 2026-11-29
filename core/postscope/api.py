@@ -20,6 +20,7 @@ from .cdp import CdpError
 from .export import RENDERERS, export
 from .rules import DEFAULT_PARAMS, FIXED_PHASE, normalize_rule
 from .throttle import PRESETS, custom_conditions
+from .i18n import set_language, tr
 
 if TYPE_CHECKING:
     from .main import Core
@@ -103,16 +104,17 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
         old_proxy = cfg["proxy_port"]
         old_api = cfg["api_port"]
         cfg.update(values)
+        set_language(cfg["ui"].get("language"))
         notes = []
         if cfg["proxy_port"] != old_proxy:
             try:
                 core.set_proxy_port(cfg["proxy_port"])
-                notes.append("Proxy-Port übernommen")
+                notes.append(tr("Proxy port applied"))
             except Exception as e:  # noqa: BLE001
-                notes.append(f"Proxy-Port konnte nicht gesetzt werden: {e}")
+                notes.append(tr("Proxy port could not be set: {err}", err=e))
         core.apply_runtime_options()
         if cfg["api_port"] != old_api:
-            notes.append("API-Port wird nach Neustart der App aktiv")
+            notes.append(tr("API port takes effect after restarting the app"))
         if core.throttle.preset == "custom":
             await core.throttle.set("custom", custom_conditions(cfg["throttle"]))
         refreshed = store.refresh_fingerprints(cfg["repeat"])
@@ -174,7 +176,7 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
     def flow(fid: int) -> dict[str, Any]:
         f = store.get_flow(fid)
         if not f:
-            raise HTTPException(404, "Flow nicht gefunden")
+            raise HTTPException(404, tr("Flow not found"))
         req_body = f.pop("req_body")
         resp_body = f.pop("resp_body")
         f["request_body"] = body_view(req_body, f["req_ctype"], bool(f["req_truncated"]))
@@ -194,7 +196,7 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
     @app.patch("/api/flows/{fid}")
     async def patch_flow(fid: int, payload: dict = Body(...)) -> dict:
         if not store.get_flow(fid):
-            raise HTTPException(404, "Flow nicht gefunden")
+            raise HTTPException(404, tr("Flow not found"))
         if "comment" in payload:
             store.set_comment(fid, str(payload["comment"] or ""))
         summary = store.get_summary(fid)
@@ -205,10 +207,10 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
     def export_report(payload: dict = Body(...)) -> Response:
         fmt = payload.get("format", "html")
         if fmt not in RENDERERS:
-            raise HTTPException(400, f"Unbekanntes Format: {fmt}")
+            raise HTTPException(400, tr("Unknown format: {fmt}", fmt=fmt))
         ids = [int(i) for i in payload.get("flow_ids", [])]
         if not ids:
-            raise HTTPException(400, "Keine Requests ausgewählt")
+            raise HTTPException(400, tr("No requests selected"))
         mask = {h.lower() for h in cfg["ui"]["mask_list"]} if payload.get("mask", True) else None
         content, media, ext = export(store, VERSION, ids, fmt, payload.get("title", ""), payload.get("comment", ""),
                                      payload.get("fields"), mask)
@@ -218,7 +220,7 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
     def history(fid: int) -> dict:
         f = store.get_flow(fid)
         if not f:
-            raise HTTPException(404, "Flow nicht gefunden")
+            raise HTTPException(404, tr("Flow not found"))
         return {"history": store.endpoint_history(f["endpoint"], f["ts"])}
 
     @app.get("/api/flows/{fid}/raw/{part}")
@@ -256,7 +258,7 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         except KeyError as e:
-            raise HTTPException(404, "Regel nicht gefunden") from e
+            raise HTTPException(404, tr("Rule not found")) from e
         return await rules_changed()
 
     @app.delete("/api/rules/{rid}")
@@ -283,9 +285,9 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
     def decide(pid: int, payload: dict = Body(...)) -> dict:
         decision = payload.get("decision")
         if decision not in ("resume", "drop"):
-            raise HTTPException(400, "decision muss resume oder drop sein")
+            raise HTTPException(400, tr("decision must be resume or drop"))
         if not core.interceptor.decide(pid, decision, payload.get("edits")):
-            raise HTTPException(404, "Nicht mehr angehalten (Timeout oder bereits entschieden)")
+            raise HTTPException(404, tr("No longer held (timeout or already decided)"))
         return {"ok": True}
 
     # ---------- network throttling (Chromium via CDP) ----------
@@ -303,14 +305,14 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
         elif preset in PRESETS:
             conditions = PRESETS[preset]
         else:
-            raise HTTPException(400, f"Unbekanntes Profil: {preset}")
+            raise HTTPException(400, tr("Unknown profile: {name}", name=preset))
         return await core.throttle.set(preset, conditions)
 
     # ---------- test automation (record + replay via CDP) ----------
     def _script_or_404(sid: int) -> dict:
         s = store.get_script(sid)
         if not s:
-            raise HTTPException(404, "Test nicht gefunden")
+            raise HTTPException(404, tr("Test not found"))
         return s
 
     async def _scripts_changed() -> dict:
@@ -326,7 +328,7 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
     async def create_script(payload: dict = Body(...)) -> dict:
         data = payload.get("import") or {}
         if data and data.get("postscope_test") != 1:
-            raise HTTPException(400, "Keine PostScope-Testdatei (JSON-Export)")
+            raise HTTPException(400, tr("Not a PostScope test file (JSON export)"))
         name = (payload.get("name") or data.get("name") or "Neuer Test").strip()
         sid = store.save_script(name, data.get("steps") or payload.get("steps") or [],
                                 {**DEFAULT_RUN, **(data.get("settings") or payload.get("settings") or {})})
@@ -342,7 +344,7 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
     @app.delete("/api/automation/scripts/{sid}")
     async def delete_script(sid: int) -> dict:
         if core.automation.mode != "idle" and core.automation.script_id == sid:
-            raise HTTPException(409, "Test läuft gerade")
+            raise HTTPException(409, tr("Test is running"))
         store.delete_script(sid)
         return await _scripts_changed()
 
@@ -390,7 +392,7 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
             return Response(to_toml(s, cfg), media_type="application/toml; charset=utf-8")
         if format == "json":
             return Response(to_json(s, cfg), media_type="application/json")
-        raise HTTPException(400, f"Unbekanntes Format: {format}")
+        raise HTTPException(400, tr("Unknown format: {fmt}", fmt=format))
 
     def cfg_proxy_port() -> int:
         return int(cfg["proxy_port"])
@@ -411,7 +413,7 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
     def ca_pem() -> FileResponse:
         pem, _ = browser.ca_paths(core.confdir)
         if not pem.exists():
-            raise HTTPException(404, "CA noch nicht erzeugt")
+            raise HTTPException(404, tr("CA not created yet"))
         return FileResponse(pem, filename="postscope-mitmproxy-ca.pem")
 
     # ---------- websocket ----------

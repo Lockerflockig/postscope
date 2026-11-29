@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { api } from "../api";
+import { t } from "../i18n";
 import { askConfirm, askText, loadFlows, loadSessions, run, state, toast, viewSession } from "../state";
 import type { ThrottleStatus } from "../types";
 
@@ -25,12 +26,12 @@ async function activate() {
 async function renameSession() {
   const s = state.sessions.find((x) => x.id === state.viewSessionId);
   if (!s) return;
-  const name = await askText("Session-Name", s.name);
+  const name = await askText(t("Session name"), s.name);
   if (name && name !== s.name) await run(() => api.patch(`/api/sessions/${s.id}`, { name }));
 }
 
 async function clearSession() {
-  if (!(await askConfirm("Alle Requests dieser Session löschen?"))) return;
+  if (!(await askConfirm(t("Delete all requests of this session?")))) return;
   await run(async () => {
     await api.del(`/api/sessions/${state.viewSessionId}/flows`);
     await loadFlows();
@@ -38,7 +39,7 @@ async function clearSession() {
 }
 
 async function deleteSession() {
-  if (!(await askConfirm("Session komplett löschen?"))) return;
+  if (!(await askConfirm(t("Delete the whole session?")))) return;
   await run(() => api.del(`/api/sessions/${state.viewSessionId}`));
 }
 
@@ -48,14 +49,14 @@ async function toggleCapture() {
 }
 
 const customLabel = computed(() => {
-  const t = state.settings?.throttle;
-  return t ? `${t.latency_ms} ms, ↓${t.down_kbs || "∞"} ↑${t.up_kbs || "∞"} KB/s` : "";
+  const c = state.settings?.throttle;
+  return c ? `${c.latency_ms} ms, ↓${c.down_kbs || "∞"} ↑${c.up_kbs || "∞"} KB/s` : "";
 });
 const throttleTitle = computed(() => {
-  const t = state.throttle;
-  if (t.error) return t.error;
-  if (t.preset === "off") return "Netzwerk-Drosselung im Chromium-Testbrowser (über DevTools). Wirkt progressiv wie in den DevTools.";
-  return `Drosselung aktiv in ${t.tabs} Tab(s)`;
+  const s = state.throttle;
+  if (s.error) return s.error;
+  if (s.preset === "off") return t("Network throttling in the Chromium test browser (via DevTools). Loads progressively, like in DevTools.");
+  return t("Throttling active in {n} tab(s)", { n: s.tabs });
 });
 
 async function setThrottle(preset: string) {
@@ -70,8 +71,7 @@ const AUTOMATION_ACK = "postscope.automationAck";
 async function openAutomation() {
   if (!localStorage.getItem(AUTOMATION_ACK)) {
     const ok = await askConfirm(
-      "Test-Automation: nur zum Testen eigener oder freigegebener Seiten. Vorher die Erlaubnis des Seitenbetreibers einholen. " +
-        "Automatisierte Zugriffe können gegen Nutzungsbedingungen verstoßen.",
+      t("Test automation: only for testing your own or permitted sites. Get the site operator's permission first. Automated access can violate terms of use."),
     );
     if (!ok) return;
     localStorage.setItem(AUTOMATION_ACK, "1");
@@ -84,7 +84,7 @@ async function launchBrowser() {
     api.post<{ kind: string; exe: string; hint?: string; cert_message?: string }>("/api/browser/launch"),
   );
   if (r) {
-    toast(`${r.kind} gestartet (${r.exe}). ${r.cert_message ?? ""}`);
+    toast(t("{kind} started ({exe}).", { kind: r.kind, exe: r.exe }) + " " + (r.cert_message ?? ""));
     if (r.hint) toast(r.hint, "info", 20000);
   }
 }
@@ -92,6 +92,10 @@ async function launchBrowser() {
 function fmtSession(id: number, name: string, count: number) {
   return `${id === state.currentSessionId ? "● " : ""}${name} (${count})`;
 }
+
+const automationLabel = computed(() =>
+  state.automation.mode === "recording" ? t("● Recording test") : state.automation.mode === "running" ? t("▶ Test running") : t("Automation"),
+);
 </script>
 
 <template>
@@ -104,14 +108,15 @@ function fmtSession(id: number, name: string, count: number) {
           {{ fmtSession(s.id, s.name, s.flow_count) }}
         </option>
       </select>
-      <button title="Neue Session starten (wird aktiv)" @click="newSession">＋ Session</button>
-      <button v-if="!viewingCurrent" title="Diese Session für neue Requests verwenden" @click="activate">Aktivieren</button>
-      <button title="Umbenennen" @click="renameSession">✎</button>
-      <button title="Requests dieser Session löschen" @click="clearSession">Leeren</button>
-      <button title="Session löschen" @click="deleteSession">🗑</button>
+      <button :title="t('Start a new session (becomes active)')" @click="newSession">＋ {{ t("Session") }}</button>
+      <button v-if="!viewingCurrent" :title="t('Use this session for new requests')" @click="activate">{{ t("Activate") }}</button>
+      <button :title="t('Rename')" @click="renameSession">✎</button>
+      <button :title="t('Delete the requests of this session')" @click="clearSession">{{ t("Clear") }}</button>
+      <button :title="t('Delete session')" @click="deleteSession">🗑</button>
     </div>
 
-    <input v-model="state.search" class="search" placeholder="Suche: Pfad, Host, Status, #ID, */find/*/userdata, re:…" title="Text = enthält; mit * oder ? = Glob auf Host+Pfad/URL/Pfad; re: = regulärer Ausdruck" />
+    <input v-model="state.search" class="search" :placeholder="t('Search: path, host, status, #ID, */find/*/userdata, re:…')"
+      :title="t('Text = contains; with * or ? = glob on host+path/URL/path; re: = regular expression')" />
 
     <div class="group right">
       <span class="pill" :class="state.wsOpen && state.status?.proxy_running ? 'ok' : 'bad'"
@@ -119,23 +124,27 @@ function fmtSession(id: number, name: string, count: number) {
         Proxy 127.0.0.1:{{ state.settings?.proxy_port }}
       </span>
       <button :class="state.settings?.capture.enabled ? 'rec' : ''" @click="toggleCapture">
-        {{ state.settings?.capture.enabled ? "● Aufnahme" : "❚❚ Pausiert" }}
+        {{ state.settings?.capture.enabled ? t("● Capturing") : t("❚❚ Paused") }}
       </button>
-      <button @click="launchBrowser">Browser starten</button>
+      <button @click="launchBrowser">{{ t("Launch browser") }}</button>
       <select v-if="state.settings?.browser.kind === 'chromium'" class="throttle" :class="{ on: state.throttle.preset !== 'off', err: !!state.throttle.error }"
         :value="state.throttle.preset" :title="throttleTitle" @change="setThrottle(($event.target as HTMLSelectElement).value)">
-        <option value="off">Netz: normal</option>
-        <option value="fast3g">Netz: Fast 3G</option>
-        <option value="slow3g">Netz: Slow 3G</option>
-        <option value="offline">Netz: offline</option>
-        <option value="custom">Netz: eigene ({{ customLabel }})</option>
+        <option value="off">{{ t("Network: normal") }}</option>
+        <option value="fast3g">{{ t("Network: Fast 3G") }}</option>
+        <option value="slow3g">{{ t("Network: Slow 3G") }}</option>
+        <option value="offline">{{ t("Network: offline") }}</option>
+        <option value="custom">{{ t("Network: custom ({label})", { label: customLabel }) }}</option>
       </select>
-      <button v-if="state.intercepts.length" class="held" title="Angehaltene Requests/Responses bearbeiten" @click="state.showIntercepts = true">⏸ {{ state.intercepts.length }} angehalten</button>
-      <button title="Regeln: blockieren, eigene Antwort, verzögern, Ausfälle, kürzen" :class="{ on: activeRules }" @click="state.showRules = true">Regeln{{ activeRules ? ` (${activeRules})` : "" }}</button>
-      <button title="Tests aufnehmen und wiederholt abspielen (Chromium)" :class="{ on: state.automation.mode !== 'idle' }"
-        @click="openAutomation">{{ state.automation.mode === "recording" ? "● Aufnahme" : state.automation.mode === "running" ? "▶ Test läuft" : "Automation" }}</button>
-      <button title="Bericht als HTML, Markdown oder JSON exportieren" @click="state.showExport = true">Export</button>
-      <button title="Einstellungen" @click="state.showSettings = true">⚙</button>
+      <button v-if="state.intercepts.length" class="held" :title="t('Edit held requests/responses')" @click="state.showIntercepts = true">
+        ⏸ {{ t("{n} held", { n: state.intercepts.length }) }}
+      </button>
+      <button :title="t('Rules: block, own response, delay, failures, truncate')" :class="{ on: activeRules }" @click="state.showRules = true">
+        {{ t("Rules") }}{{ activeRules ? ` (${activeRules})` : "" }}
+      </button>
+      <button :title="t('Record tests and replay them repeatedly (Chromium)')" :class="{ on: state.automation.mode !== 'idle' }"
+        @click="openAutomation">{{ automationLabel }}</button>
+      <button :title="t('Export a report as HTML, Markdown or JSON')" @click="state.showExport = true">{{ t("Export") }}</button>
+      <button :title="t('Settings')" @click="state.showSettings = true">⚙</button>
     </div>
   </header>
 </template>

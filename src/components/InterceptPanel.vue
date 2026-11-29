@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { api } from "../api";
+import { t } from "../i18n";
 import { run, state, toast } from "../state";
 import type { Intercept } from "../types";
 import { openInterceptWindow } from "../util/popout";
@@ -42,7 +43,7 @@ watch(
 );
 
 function remaining(i: Intercept): string {
-  if (!i.timeout_s) return "kein Timeout";
+  if (!i.timeout_s) return t("no timeout");
   const s = Math.max(0, Math.ceil(i.created + i.timeout_s - now.value));
   return `${s} s`;
 }
@@ -63,7 +64,7 @@ function formatJson() {
   try {
     form.body = JSON.stringify(JSON.parse(form.body), null, 2);
   } catch {
-    toast("Body ist kein gültiges JSON", "error");
+    toast(t("Body is not valid JSON"), "error");
   }
 }
 
@@ -88,16 +89,16 @@ async function releaseAll() {
   <div :class="props.standalone ? 'ic-standalone' : 'modal-bg'">
     <div class="intercept" :class="{ modal: !props.standalone, max: maximized && !props.standalone }">
       <div class="ic-head">
-        <h2>Angehalten ({{ state.intercepts.length }})</h2>
+        <h2>{{ t("Held") }} ({{ state.intercepts.length }})</h2>
         <span class="spacer" />
-        <button v-if="state.intercepts.length > 1" @click="releaseAll">Alle unverändert freigeben</button>
+        <button v-if="state.intercepts.length > 1" @click="releaseAll">{{ t("Release all unchanged") }}</button>
         <template v-if="!props.standalone">
-          <button :title="maximized ? 'Normale Größe' : 'Ganzes Fenster nutzen'" @click="maximized = !maximized">{{ maximized ? "Verkleinern" : "Maximieren" }}</button>
-          <button title="Editor in eigenem Fenster öffnen (z. B. auf zweitem Monitor)" @click="popout">In eigenem Fenster ↗</button>
-          <button title="Fenster schließen, Requests bleiben angehalten" @click="state.showIntercepts = false">Ausblenden</button>
+          <button :title="maximized ? t('Normal size') : t('Use the whole window')" @click="maximized = !maximized">{{ maximized ? t("Restore") : t("Maximize") }}</button>
+          <button :title="t('Open the editor in its own window (e.g. on a second monitor)')" @click="popout">{{ t("Own window") }} ↗</button>
+          <button :title="t('Close the window, requests stay held')" @click="state.showIntercepts = false">{{ t("Hide") }}</button>
         </template>
       </div>
-      <div v-if="!state.intercepts.length" class="empty big">Nichts angehalten. Neue angehaltene Requests/Responses erscheinen hier.</div>
+      <div v-if="!state.intercepts.length" class="empty big">{{ t("Nothing held. Newly held requests/responses appear here.") }}</div>
       <div v-else class="ic-body">
         <div class="ic-list">
           <div v-for="i in state.intercepts" :key="i.id" class="ic-item" :class="{ sel: current?.id === i.id }"
@@ -127,22 +128,22 @@ async function releaseAll() {
             </div>
           </template>
           <div class="field">
-            <span>Header (eine Zeile pro Header)</span>
+            <span>{{ t("Headers (one per line)") }}</span>
             <textarea v-model="form.headers" rows="6" />
           </div>
           <div class="field ic-bodyfield">
             <span>
               Body
-              <button v-if="!current.binary" class="small" @click="formatJson">JSON formatieren</button>
+              <button v-if="!current.binary" class="small" @click="formatJson">{{ t("Format JSON") }}</button>
             </span>
             <textarea v-if="!current.binary" v-model="form.body" rows="12" />
-            <div v-else class="empty">Binärer Body ({{ current.size }} B), nicht bearbeitbar. Wird unverändert weitergegeben.</div>
+            <div v-else class="empty">{{ t("Binary body ({n} B), not editable. Passed on unchanged.", { n: current.size }) }}</div>
           </div>
-          <small class="dim">Content-Length wird beim Freigeben automatisch an den Body angepasst.</small>
+          <small class="dim">{{ t("Content-Length is adjusted to the body automatically on release.") }}</small>
           <div class="modal-actions">
-            <button title="Verbindung trennen" @click="decide('drop', false)">Verwerfen</button>
-            <button @click="decide('resume', false)">Unverändert freigeben</button>
-            <button class="primary" @click="decide('resume', true)">Freigeben</button>
+            <button :title="t('Cut connection')" @click="decide('drop', false)">{{ t("Drop") }}</button>
+            <button @click="decide('resume', false)">{{ t("Release unchanged") }}</button>
+            <button class="primary" @click="decide('resume', true)">{{ t("Release") }}</button>
           </div>
         </div>
       </div>

@@ -12,6 +12,7 @@ from typing import Any
 
 from .bodies import body_view
 from .store import Store
+from .i18n import language, tr
 
 DEFAULT_FIELDS = {
     "req_headers": True,
@@ -23,7 +24,6 @@ DEFAULT_FIELDS = {
     "rules": True,
     "comments": True,
 }
-MASK = "•••• (maskiert)"
 MAX_TEXT = 200_000  # chars per body in the report; longer bodies are cut
 
 
@@ -31,7 +31,8 @@ MAX_TEXT = 200_000  # chars per body in the report; longer bodies are cut
 def _mask_headers(headers: list[list[str]], mask: set[str] | None) -> list[list[str]]:
     if not mask:
         return headers
-    return [[k, MASK if k.lower() in mask else v] for k, v in headers]
+    masked = "•••• (" + tr("masked") + ")"
+    return [[k, masked if k.lower() in mask else v] for k, v in headers]
 
 
 def _body(raw: bytes | None, ctype: str, truncated: bool) -> dict:
@@ -40,7 +41,7 @@ def _body(raw: bytes | None, ctype: str, truncated: bool) -> dict:
         # pretty-printed for reading (the raw text stays available via the app)
         v["text"] = json.dumps(v["data"], ensure_ascii=False, indent=2)
     if "text" in v and len(v["text"]) > MAX_TEXT:
-        v["text"] = v["text"][:MAX_TEXT] + "\n… (gekürzt)"
+        v["text"] = v["text"][:MAX_TEXT] + "\n… " + tr("(truncated)")
         v["cut"] = True
     return v
 
@@ -70,7 +71,7 @@ def _diff(a: Any, b: Any, path: str = "") -> list[dict]:
                 out += _diff(a[i], b[i], p)
         return out
     if a != b:
-        return [{"path": path or "(ganzer Body)", "kind": "changed", "from": a, "to": b}]
+        return [{"path": path or tr("(whole body)"), "kind": "changed", "from": a, "to": b}]
     return []
 
 
@@ -143,27 +144,27 @@ def _md_fence(text: str, lang: str = "") -> str:
 
 
 def render_markdown(title: str, comment: str, items: list[dict], meta: dict) -> str:
-    out = [f"# {title}", "", f"_Erstellt {meta['created']} mit PostScope {meta['version']} · {len(items)} Requests_", ""]
+    out = [f"# {title}", "", "_" + tr("Created {created} with PostScope {version} · {n} requests", created=meta["created"], version=meta["version"], n=len(items)) + "_", ""]
     if comment:
         out += [comment, ""]
     for it in items:
         status = it["error"] or (f"{it['status']} {it['reason'] or ''}".strip() if it["status"] is not None else "–")
-        out += [f"## #{it['id']} {it['method']} {it['url']}", "", f"- Zeit: {it['time']}", f"- Status: {status}"]
+        out += [f"## #{it['id']} {it['method']} {it['url']}", "", f"- {tr('Time')}: {it['time']}", f"- {tr('Status')}: {status}"]
         if t := it.get("timings"):
-            out.append(f"- Dauer: {t['duration_ms']:.0f} ms" if t["duration_ms"] is not None else "- Dauer: –")
+            out.append(f"- {tr('Duration')}: {t['duration_ms']:.0f} ms" if t["duration_ms"] is not None else f"- {tr('Duration')}: –")
             if t["dt_prev_ms"] is not None:
-                out.append(f"- Δt zum Vorgänger: {t['dt_prev_ms']:.0f} ms")
+                out.append(f"- {tr('Δt to previous')}: {t['dt_prev_ms']:.0f} ms")
         if it.get("rules"):
-            out.append(f"- Regeln: {', '.join(it['rules'])}")
+            out.append(f"- {tr('Rules')}: {', '.join(it['rules'])}")
         out.append("")
         if it.get("comment"):
             out += [f"> {line}" for line in it["comment"].splitlines()] + [""]
-        for key, label in (("req_headers", "Request-Header"), ("resp_headers", "Response-Header")):
+        for key, label in (("req_headers", tr("Request headers")), ("resp_headers", tr("Response headers"))):
             if it.get(key):
-                out += [f"**{label}**", "", "| Header | Wert |", "|---|---|"]
+                out += [f"**{label}**", "", f"| {tr('Header')} | {tr('Value')} |", "|---|---|"]
                 out += ["| {} | {} |".format(k, str(v).replace("|", r"\|")) for k, v in it[key]]
                 out.append("")
-        for key, label in (("req_body", "Request-Body" if it["kind"] != "ws" else "Nachricht"), ("resp_body", "Response-Body")):
+        for key, label in (("req_body", tr("Request body") if it["kind"] != "ws" else tr("Message")), ("resp_body", tr("Response body"))):
             b = it.get(key)
             if not b:
                 continue
@@ -176,14 +177,14 @@ def render_markdown(title: str, comment: str, items: list[dict], meta: dict) -> 
             else:
                 out += [f"_{b['kind']}_", ""]
         if d := it.get("diff_prev"):
-            out += [f"**Änderungen zum Vorgänger #{d['prev_id']}** ({len(d['changes'])})", ""]
+            out += ["**" + tr("Changes to previous #{id} ({n})", id=d["prev_id"], n=len(d["changes"])) + "**", ""]
             for c in d["changes"]:
                 if c["kind"] == "changed":
                     out.append(f"- `{c['path']}`: {_short(c['from'])} → {_short(c['to'])}")
                 elif c["kind"] == "added":
-                    out.append(f"- `{c['path']}`: neu {_short(c['to'])}")
+                    out.append(f"- `{c['path']}`: {tr('new')} {_short(c['to'])}")
                 else:
-                    out.append(f"- `{c['path']}`: entfernt {_short(c['from'])}")
+                    out.append(f"- `{c['path']}`: {tr('removed')} {_short(c['from'])}")
             out.append("")
         out += ["---", ""]
     return "\n".join(out)
@@ -208,8 +209,8 @@ h3{font-size:13px;margin:10px 0 2px;color:#334}img{max-width:100%;border:1px sol
 
 def render_html(title: str, comment: str, items: list[dict], meta: dict) -> str:
     e = html.escape
-    out = [f"<!doctype html><html lang='de'><head><meta charset='utf-8'><title>{e(title)}</title><style>{_CSS}</style></head><body>",
-           f"<h1>{e(title)}</h1><div class='meta'>Erstellt {e(meta['created'])} mit PostScope {e(meta['version'])} · {len(items)} Requests</div>"]
+    out = [f"<!doctype html><html lang='{language()}'><head><meta charset='utf-8'><title>{e(title)}</title><style>{_CSS}</style></head><body>",
+           f"<h1>{e(title)}</h1><div class='meta'>" + e(tr("Created {created} with PostScope {version} · {n} requests", created=meta["created"], version=meta["version"], n=len(items))) + "</div>"]
     if comment:
         out.append(f"<div class='comment'>{e(comment)}</div>")
     for it in items:
@@ -220,19 +221,19 @@ def render_html(title: str, comment: str, items: list[dict], meta: dict) -> str:
                    f"<span>#{it['id']}</span><span>{e(it['time'])}</span><span class='{cls}'>{e(status)}</span>")
         if t := it.get("timings"):
             if t["duration_ms"] is not None:
-                out.append(f"<span>Dauer {t['duration_ms']:.0f} ms</span>")
+                out.append(f"<span>{e(tr('Duration'))} {t['duration_ms']:.0f} ms</span>")
             if t["dt_prev_ms"] is not None:
-                out.append(f"<span>Δt Vorgänger {t['dt_prev_ms']:.0f} ms</span>")
+                out.append(f"<span>{e(tr('Δt to previous'))} {t['dt_prev_ms']:.0f} ms</span>")
         if it.get("rules"):
             out.append(f"<span class='warn'>⚑ {e(', '.join(it['rules']))}</span>")
         out.append("</div>")
         if it.get("comment"):
             out.append(f"<div class='comment'>{e(it['comment'])}</div>")
-        for key, label in (("req_headers", "Request-Header"), ("resp_headers", "Response-Header")):
+        for key, label in (("req_headers", tr("Request headers")), ("resp_headers", tr("Response headers"))):
             if it.get(key):
                 rows = "".join(f"<tr><td>{e(k)}</td><td>{e(str(v))}</td></tr>" for k, v in it[key])
                 out.append(f"<h3>{label}</h3><table>{rows}</table>")
-        for key, label in (("req_body", "Request-Body" if it["kind"] != "ws" else "Nachricht"), ("resp_body", "Response-Body")):
+        for key, label in (("req_body", tr("Request body") if it["kind"] != "ws" else tr("Message")), ("resp_body", tr("Response body"))):
             b = it.get(key)
             if not b:
                 continue
@@ -242,7 +243,7 @@ def render_html(title: str, comment: str, items: list[dict], meta: dict) -> str:
             elif "text" in b:
                 out.append(f"<pre>{e(b['text'])}</pre>")
             elif b["kind"] == "binary":
-                out.append(f"<pre>binär, {b['size']} B (Base64, Anfang)\n{e(b['base64'][:2000])}</pre>")
+                out.append("<pre>" + e(tr("binary, {n} B (base64, start)", n=b["size"])) + "\n" + e(b["base64"][:2000]) + "</pre>")
             else:
                 out.append(f"<pre>{e(b['kind'])}</pre>")
         if d := it.get("diff_prev"):
@@ -254,7 +255,7 @@ def render_html(title: str, comment: str, items: list[dict], meta: dict) -> str:
                     lis.append(f"<li class='add'>+ {e(c['path'])}: {e(_short(c['to']))}</li>")
                 else:
                     lis.append(f"<li class='rem'>− {e(c['path'])}: {e(_short(c['from']))}</li>")
-            out.append(f"<h3>Änderungen zum Vorgänger #{d['prev_id']} ({len(d['changes'])})</h3><ul class='diff'>{''.join(lis) or '<li>keine</li>'}</ul>")
+            out.append("<h3>" + e(tr("Changes to previous #{id} ({n})", id=d["prev_id"], n=len(d["changes"]))) + "</h3><ul class='diff'>" + ("".join(lis) or f"<li>{e(tr('none'))}</li>") + "</ul>")
         out.append("</div>")
     out.append("</body></html>")
     return "".join(out)
@@ -277,5 +278,5 @@ def export(store: Store, version: str, flow_ids: list[int], fmt: str, title: str
     render, media, ext = RENDERERS[fmt]
     items = collect(store, flow_ids, {**DEFAULT_FIELDS, **(fields or {})}, mask)
     meta = {"created": time.strftime("%Y-%m-%d %H:%M:%S"), "version": version}
-    return render(title or "PostScope-Bericht", comment or "", items, meta).encode("utf-8"), media, ext
+    return render(title or tr("PostScope report"), comment or "", items, meta).encode("utf-8"), media, ext
 

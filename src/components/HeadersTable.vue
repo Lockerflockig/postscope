@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../i18n";
 import { reactive } from "vue";
 import { state } from "../state";
 
@@ -18,7 +19,7 @@ function masked(name: string, i: number) {
     <table>
       <tr v-for="([k, v], i) in headers" :key="i">
         <td class="hk">{{ k }}</td>
-        <td v-if="masked(k, i)" class="hv masked" title="Klicken zum Anzeigen" @click="revealed.add(i)">•••••• (maskiert)</td>
+        <td v-if="masked(k, i)" class="hv masked" :title="t('Click to show')" @click="revealed.add(i)">•••••• ({{ t("masked") }})</td>
         <td v-else class="hv">{{ v }}</td>
       </tr>
     </table>

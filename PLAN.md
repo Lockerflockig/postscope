@@ -69,6 +69,10 @@ Debugging- und Analyse-Tool für HTTP-Verkehr eines Test-Browsers: gezielt mitle
 - [x] Block: Verbindung trennen oder eigene Antwort (Status, Header, Body)
 - [x] Response abschneiden: nach N Bytes oder X % (Content-Length passend; „abgebrochene Übertragung“ braucht Streaming → später)
 - [x] Antwort verwerfen: Server verarbeitet den Request, Browser bekommt keine Antwort (sofort trennen oder hängen lassen bis Timeout, Anteil %)
+  - optional gleichzeitig **Ausfall** zum Host für X s: offene Verbindungen inkl. WebSockets werden hart getrennt (Transport-Abort, `flow.kill()` reicht bei laufenden Verbindungen nicht), neue Verbindungen scheitern
+  - Szenario Doppelbestellung (POST verarbeitet, Antwort weg, Reconnect > 2 s später) damit reproduzierbar
+- [x] Jede Regel: „Nur N-mal auslösen“ (schaltet sich danach selbst ab, Zähler im Dialog; Speichern/Einschalten setzt zurück)
+- [ ] Paketebene „so echt wie möglich“: Latenz/Jitter, Paketverlust (auch in Bursts), Duplikate, Reordering, Bandbreite, Ausfälle; nur für Verbindungen des Kerns. Linux: `tc netem` + cgroup/nftables-Markierung über pkexec; Windows: WinDivert-Helfer mit Adminrechten (UAC). Freigegeben vom Nutzer (Admin-Abfrage ok)
 - [x] Verzögerung (fest + zufällig, Request oder Response), Ausfallrate (% , trennen oder Status)
 - [x] Bandbreite (Regel): Body wird Größe ÷ Rate zurückgehalten, dann am Stück geliefert (Upload/Download). Echtes Streaming im Proxy geht nicht: mitmproxys Stream-Callback ist synchron im gemeinsamen Loop
 - [x] Chromium: Netzwerk-Drosselung über CDP (`--remote-debugging-port`, Standard 9333): Auswahl „Netz: …“ oben (Fast/Slow 3G, offline, eigene Werte), progressiv wie DevTools, neue Tabs werden übernommen
@@ -105,6 +109,11 @@ Debugging- und Analyse-Tool für HTTP-Verkehr eines Test-Browsers: gezielt mitle
 - [x] Hinweis beim ersten Öffnen (Bestätigung) + Banner im Panel: „Nur zum Testen … Erlaubnis des Seitenbetreibers“
 - [ ] Später: Firefox (WebDriver BiDi), Aufnahme in iframes, Variablen/Daten pro Lauf (z. B. Liste von Testnutzern), Vergleich Lauf gegen Lauf als Ansicht
 - Referenz für Aktions-Typen und Ablauf: `workname1` (Rust/thirtyfour, TOML-Aktionsskript: goto, wait, click+count, type, press+mods, clear, hover, scroll, scroll_to, read, read_attr, eval; Ergebnis-CSV pro Aktion; Query-Timeout)
+
+## Sprache ✅
+
+- [x] UI und Kern-Meldungen auf Englisch (Standard), Deutsch umschaltbar in Einstellungen → Anzeige → Sprache
+- [x] Wörterbücher: `src/i18n/de.ts` (UI), `core/postscope/i18n.py` (Fehler, ⚑-Notizen, Berichte, Testergebnisse)
 
 ## Polishing (laufend, nach den Funktionen)
 

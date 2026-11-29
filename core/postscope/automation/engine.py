@@ -25,6 +25,7 @@ from typing import Any, Awaitable, Callable
 
 from ..cdp import CdpError, CdpSession, first_page
 from ..store import Store
+from ..i18n import tr
 
 log = logging.getLogger("postscope.automation")
 Broadcast = Callable[[dict], Awaitable[None]]
@@ -179,12 +180,12 @@ class Player:
             except CdpError:
                 pass  # context destroyed during navigation
             await asyncio.sleep(0.15)
-        raise StepError("Seite lädt nicht fertig (Timeout)")
+        raise StepError(tr("Page doesn't finish loading (timeout)"))
 
     async def _find(self, step: dict, need_visible: bool, scroll: bool = True) -> dict:
         sels = step.get("selectors") or []
         if not sels:
-            raise StepError("Kein Selektor")
+            raise StepError(tr("No selector"))
         js = _FIND_JS % (json.dumps(sels), "true" if scroll else "false")
         end = time.time() + self.timeout
         last = None
@@ -196,7 +197,7 @@ class Player:
             if last and (last["visible"] or not need_visible):
                 return last
             await asyncio.sleep(0.15)
-        raise StepError("Element nicht sichtbar" if last else f"Element nicht gefunden: {sels[0]}")
+        raise StepError(tr("Element not visible") if last else tr("Element not found: {sel}", sel=sels[0]))
 
     async def _mouse(self, kind: str, x: float, y: float, **extra: Any) -> None:
         await self.s.send("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, **extra})
@@ -209,7 +210,7 @@ class Player:
             vk, code = ord(key.upper()), ("Key" + key.upper() if key.isalpha() else "Digit" + key if key.isdigit() else "")
             text = key if not (bits & 7) else ""  # no text with ctrl/alt/meta
         else:
-            raise StepError(f"Unbekannte Taste: {key}")
+            raise StepError(tr("Unknown key: {key}", key=key))
         base = {"key": key, "code": code, "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk, "modifiers": bits}
         await self.s.send("Input.dispatchKeyEvent", {"type": "keyDown" if text else "rawKeyDown", "text": text, **base})
         await self.s.send("Input.dispatchKeyEvent", {"type": "keyUp", **base})
@@ -269,12 +270,12 @@ class Player:
             if want:
                 got = await self.s.evaluate("(window.__psEl.innerText ?? window.__psEl.value ?? '')")
                 if want not in (got or ""):
-                    raise StepError(f"Text „{want}“ nicht gefunden (ist: {str(got)[:80]!r})")
+                    raise StepError(tr('Text "{want}" not found (is: {got})', want=want, got=repr(str(got)[:80])))
             return "ok"
         elif a == "eval":
             return await self.s.evaluate(str(step.get("script", "")), timeout=self.timeout + 5)
         else:
-            raise StepError(f"Unbekannte Aktion: {a}")
+            raise StepError(tr("Unknown action: {name}", name=a))
         return None
 
     async def _settle(self) -> None:
@@ -314,7 +315,7 @@ class Automation:
     # --- recording ---
     async def start_recording(self, script_id: int) -> dict:
         if self.mode != "idle":
-            raise RuntimeError("Läuft bereits (Aufnahme oder Abspielen)")
+            raise RuntimeError(tr("Already running (recording or replay)"))
         script = self.store.get_script(script_id)
         if not script:
             raise KeyError(script_id)
@@ -357,12 +358,12 @@ class Automation:
     # --- replay ---
     async def start_run(self, script_id: int, cfg: dict) -> dict:
         if self.mode != "idle":
-            raise RuntimeError("Läuft bereits (Aufnahme oder Abspielen)")
+            raise RuntimeError(tr("Already running (recording or replay)"))
         script = self.store.get_script(script_id)
         if not script:
             raise KeyError(script_id)
         if not script["steps"]:
-            raise RuntimeError("Das Skript hat keine Schritte")
+            raise RuntimeError(tr("The script has no steps"))
         cfg = {**DEFAULT_RUN, **(cfg or {})}
         page = await asyncio.to_thread(first_page, self.port_getter())  # fail early with a clear message
         self.mode = "running"
@@ -398,7 +399,7 @@ class Automation:
                     await asyncio.sleep(float(cfg["pause_ms"]) / 1000)
                 sid = None
                 if cfg["session_per_run"]:
-                    sid = self.store.create_session(f"Test „{script['name']}“ – Lauf {r + 1}/{runs}")
+                    sid = self.store.create_session(tr('Test "{name}" – run {r}/{n}', name=script['name'], r=r + 1, n=runs))
                     await self.sessions_changed()
                 run = {"run": r + 1, "session_id": sid, "started": time.time(), "steps": [], "ok": True}
                 results.append(run)

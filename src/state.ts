@@ -1,5 +1,6 @@
 import { computed, reactive } from "vue";
 import { api, connectWs } from "./api";
+import { i18n, setLang } from "./i18n";
 import { isInterceptPopout, popoutAlive } from "./util/popout";
 import type { AutomationStatus, FlowSummary, Intercept, Rule, Session, Settings, Status, TestScript, ThrottleStatus } from "./types";
 
@@ -63,7 +64,12 @@ export async function loadStatus(): Promise<void> {
 }
 
 export async function loadSettings(): Promise<void> {
-  state.settings = await api.get<Settings>("/api/settings");
+  applySettings(await api.get<Settings>("/api/settings"));
+}
+
+function applySettings(s: Settings): void {
+  state.settings = s;
+  if (s.ui?.language && s.ui.language !== i18n.lang) setLang(s.ui.language);
 }
 
 function setIntercepts(items: Intercept[]): void {
@@ -130,7 +136,7 @@ export function startLive(): void {
     async (msg) => {
       if (msg.type === "flow") upsertFlow(msg.flow);
       else if (msg.type === "sessions") await run(loadSessions);
-      else if (msg.type === "settings") state.settings = msg.settings;
+      else if (msg.type === "settings") applySettings(msg.settings);
       else if (msg.type === "flows_changed") await run(loadFlows);
       else if (msg.type === "rules") state.rules = msg.rules;
       else if (msg.type === "intercepts") setIntercepts(msg.intercepts);

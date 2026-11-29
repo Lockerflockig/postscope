@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref, watch } from "vue";
 import { initApi, waitForCore } from "./api";
+import { t } from "./i18n";
 import { isInterceptPopout, startHeartbeat } from "./util/popout";
 import { closeDialog, dialog, loadAutomation, loadIntercepts, loadRules, loadThrottle, loadSessions, loadSettings, loadStatus, startLive, state } from "./state";
 import RulesDialog from "./components/RulesDialog.vue";
@@ -97,7 +98,7 @@ onMounted(async () => {
     await loadAutomation();
     if (isInterceptPopout) {
       startHeartbeat();
-      document.title = "PostScope – Angehalten";
+      document.title = "PostScope – " + t("Held");
     }
     state.ready = true;
     startLive();
@@ -114,11 +115,11 @@ onMounted(async () => {
 <template>
   <div v-if="!state.ready" class="boot">
     <div v-if="state.bootError" class="boot-err">
-      <h2>Kern nicht erreichbar</h2>
+      <h2>{{ t("Core not reachable") }}</h2>
       <p>{{ state.bootError }}</p>
       <pre v-if="coreLog.length" class="code boot-log">{{ coreLog.join("\n") }}</pre>
     </div>
-    <div v-else>Starte Kern …</div>
+    <div v-else>{{ t("Starting core …") }}</div>
   </div>
   <div v-else-if="isInterceptPopout" class="popout">
     <InterceptPanel standalone />
@@ -130,9 +131,9 @@ onMounted(async () => {
     <TopBar />
     <main ref="panesEl" class="panes" :style="{ gridTemplateColumns: `${widths[0]}px 5px ${widths[1]}px 5px minmax(${MIN_DETAIL}px, 1fr)` }">
       <EndpointList />
-      <div class="splitter" title="Ziehen zum Ändern der Breite, Doppelklick = Standard" @pointerdown="startDrag(0, $event)" @dblclick="resetWidth(0)" />
+      <div class="splitter" :title="t('Drag to change the width, double-click = default')" @pointerdown="startDrag(0, $event)" @dblclick="resetWidth(0)" />
       <FlowList />
-      <div class="splitter" title="Ziehen zum Ändern der Breite, Doppelklick = Standard" @pointerdown="startDrag(1, $event)" @dblclick="resetWidth(1)" />
+      <div class="splitter" :title="t('Drag to change the width, double-click = default')" @pointerdown="startDrag(1, $event)" @dblclick="resetWidth(1)" />
       <FlowDetail />
     </main>
     <SettingsDialog v-if="state.showSettings" />
@@ -148,7 +149,7 @@ onMounted(async () => {
         <p>{{ dialog.text }}</p>
         <input v-if="dialog.input !== null" ref="dialogInput" v-model="dialog.input" @keydown.enter="closeDialog(true)" @keydown.esc="closeDialog(false)" />
         <div class="modal-actions">
-          <button @click="closeDialog(false)">Abbrechen</button>
+          <button @click="closeDialog(false)">{{ t("Cancel") }}</button>
           <button class="primary" @click="closeDialog(true)">OK</button>
         </div>
       </div>

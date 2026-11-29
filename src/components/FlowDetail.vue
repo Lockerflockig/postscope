@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
 import { api } from "../api";
+import { t } from "../i18n";
 import { run, state } from "../state";
 import type { FlowDetail } from "../types";
 import { fmtBytes, fmtDateTime, fmtDuration, methodClass, statusClass } from "../util/format";
@@ -63,7 +64,7 @@ const url = computed(() => {
 
 <template>
   <section class="pane detail">
-    <div v-if="!flow" class="empty big">{{ loading ? "Lade …" : "Request auswählen" }}</div>
+    <div v-if="!flow" class="empty big">{{ loading ? t("Loading …") : t("Select a request") }}</div>
     <template v-else>
       <div class="detail-head">
         <div class="url">
@@ -72,11 +73,11 @@ const url = computed(() => {
         </div>
         <div v-if="flow.kind === 'ws'" class="facts">
           <span>#{{ flow.id }}</span>
-          <span class="m-WS">{{ flow.method === "WS↑" ? "Browser → Server" : "Server → Browser" }}</span>
+          <span class="m-WS">{{ flow.method === "WS↑" ? t("Browser → server") : t("Server → browser") }}</span>
           <span>{{ fmtDateTime(flow.ts * 1000) }}</span>
           <span>{{ fmtBytes(flow.req_size) }}</span>
           <span v-if="flow.prev_id">
-            Δt zur vorigen Nachricht dieser Art {{ fmtDuration(flow.dt_prev_ms) }}
+            {{ t("Δt to the previous message of this type") }} {{ fmtDuration(flow.dt_prev_ms) }}
             <a class="link" @click="state.selectedId = flow.prev_id">#{{ flow.prev_id }}</a>
           </span>
           <span class="dim" :title="flow.endpoint">{{ flow.endpoint }}</span>
@@ -84,37 +85,37 @@ const url = computed(() => {
         <div v-else class="facts">
           <span>#{{ flow.id }}</span>
           <span :class="statusClass(flow.status, flow.error)">
-            {{ flow.error ? "Fehler: " + flow.error : flow.status !== null ? `${flow.status} ${flow.reason ?? ""}` : "wartet …" }}
+            {{ flow.error ? t("Error: {msg}", { msg: flow.error }) : flow.status !== null ? `${flow.status} ${flow.reason ?? ""}` : t("waiting …") }}
           </span>
           <span>{{ fmtDateTime(flow.ts * 1000) }}</span>
-          <span>Dauer {{ fmtDuration(flow.duration_ms) }}</span>
+          <span>{{ t("Duration") }} {{ fmtDuration(flow.duration_ms) }}</span>
           <span>↑ {{ fmtBytes(flow.req_size) }} ↓ {{ fmtBytes(flow.resp_size) }}</span>
           <span v-if="flow.rules?.length" class="rule-mark">⚑ {{ flow.rules.join(", ") }}</span>
           <span v-if="flow.prev_id">
-            Δt zum Vorgänger {{ fmtDuration(flow.dt_prev_ms) }}
+            {{ t("Δt to previous") }} {{ fmtDuration(flow.dt_prev_ms) }}
             <a class="link" @click="state.selectedId = flow.prev_id">#{{ flow.prev_id }}</a>
           </span>
           <span class="dim" :title="flow.endpoint">{{ flow.endpoint }}</span>
         </div>
         <div class="comment-row">
           <textarea v-if="editingComment || comment" ref="commentEl" v-model="comment" rows="2" class="comment-box"
-            placeholder="Kommentar zu diesem Request (erscheint im Export)" @focus="editingComment = true" @blur="saveComment" />
-          <button v-else class="small" @click="startComment">💬 Kommentar</button>
+            :placeholder="t('Comment on this request (included in exports)')" @focus="editingComment = true" @blur="saveComment" />
+          <button v-else class="small" @click="startComment">💬 {{ t("Comment") }}</button>
         </div>
       </div>
       <nav class="tabs">
-        <button :class="{ on: tab === 'request' }" @click="tab = 'request'">{{ isWs ? "Nachricht" : "Request" }}</button>
+        <button :class="{ on: tab === 'request' }" @click="tab = 'request'">{{ isWs ? t("Message") : "Request" }}</button>
         <button v-if="!isWs" :class="{ on: tab === 'response' }" @click="tab = 'response'">Response</button>
         <button :class="{ on: tab === 'diff' }" @click="tab = 'diff'">Diff</button>
-        <button :class="{ on: tab === 'headers' }" @click="tab = 'headers'">{{ isWs ? "Verbindung" : "Header" }}</button>
+        <button :class="{ on: tab === 'headers' }" @click="tab = 'headers'">{{ isWs ? t("Connection") : t("Headers") }}</button>
       </nav>
       <div class="tab-body">
         <BodyView v-if="tab === 'request'" :key="'rq' + flow.id" :body="flow.request_body" :flow-id="flow.id" part="request" />
         <BodyView v-else-if="tab === 'response'" :key="'rs' + flow.id" :body="flow.response_body" :flow-id="flow.id" part="response" />
         <DiffView v-else-if="tab === 'diff'" :flow="flow" />
         <div v-else class="headers-wrap">
-          <HeadersTable :title="isWs ? 'Handshake: Request-Header' : 'Request-Header'" :headers="flow.req_headers" />
-          <HeadersTable :title="isWs ? 'Handshake: Response-Header' : 'Response-Header'" :headers="flow.resp_headers" />
+          <HeadersTable :title="isWs ? t('Handshake: request headers') : t('Request headers')" :headers="flow.req_headers" />
+          <HeadersTable :title="isWs ? t('Handshake: response headers') : t('Response headers')" :headers="flow.resp_headers" />
         </div>
       </div>
     </template>

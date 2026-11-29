@@ -61,6 +61,8 @@ DEFAULTS: dict[str, Any] = {
             "x-api-key",
         ],
         "tree_expand_depth": 3,
+        # UI + core messages: "en" (default) or "de"
+        "language": "en",
     },
 }
 

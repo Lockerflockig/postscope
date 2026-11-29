@@ -7,6 +7,8 @@ Firefox is not supported.
 """
 from __future__ import annotations
 
+from .i18n import tr
+
 import asyncio
 import contextlib
 import itertools
@@ -137,8 +139,8 @@ class Throttle:
             self.error = None
         except Exception:  # noqa: BLE001
             self.error = (
-                f"Kein Chromium mit Debug-Port {self.port_getter()} erreichbar. Browser über PostScope starten "
-                "(Chromium/Chrome/Edge). Firefox wird nicht unterstützt."
+                tr("No Chromium with debug port {port} reachable. Start the browser via PostScope "
+                   "(Chromium/Chrome/Edge). Firefox is not supported.", port=self.port_getter())
             )
             targets = []
         pages = {t["id"]: t for t in targets if t.get("type") == "page" and t.get("webSocketDebuggerUrl")}

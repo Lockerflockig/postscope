@@ -16,6 +16,7 @@ from .api import Hub, create_app
 from .automation import Automation
 from .capture import Capture
 from .config import APP_NAME, VERSION, Config, default_data_dir
+from .i18n import set_language
 from .intercept import Interceptor
 from .rules import Rules
 from .store import Store
@@ -30,11 +31,12 @@ class Core:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.confdir = data_dir / "mitmproxy"
         self.config = Config(data_dir)
+        set_language(self.config["ui"].get("language"))
         self.store = Store(data_dir / "postscope.sqlite")
         self.store.refresh_fingerprints(self.config["repeat"])
         self.hub = Hub()
         self.interceptor = Interceptor(self.hub.broadcast)
-        self.rules = Rules(self.store, self.config, self.interceptor)
+        self.rules = Rules(self.store, self.config, self.interceptor, self.hub.broadcast)
         self.automation = Automation(self.store, lambda: int(self.config["browser"].get("cdp_port") or 0),
                                      self.hub.broadcast, lambda: self.hub.broadcast({"type": "sessions"}))
         self.throttle = Throttle(lambda: int(self.config["browser"].get("cdp_port") or 0), self.hub.broadcast)

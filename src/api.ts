@@ -1,4 +1,5 @@
 // Talks to the Python core (HTTP + WebSocket).
+import { t } from "./i18n";
 
 let base = "";
 
@@ -76,7 +77,7 @@ export async function waitForCore(timeoutMs = 30000): Promise<void> {
       await api.get("/api/status");
       return;
     } catch {
-      if (Date.now() - start > timeoutMs) throw new Error("Kern nicht erreichbar unter " + base);
+      if (Date.now() - start > timeoutMs) throw new Error(t("Core not reachable at {url}", { url: base }));
       await new Promise((r) => setTimeout(r, 400));
     }
   }

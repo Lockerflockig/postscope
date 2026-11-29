@@ -83,7 +83,7 @@ export interface Settings {
   throttle: { latency_ms: number; down_kbs: number; up_kbs: number };
   intercept_timeout_s: number;
   repeat: { highlight: boolean; ignore_timestamps: boolean; ignore_keys: string[] };
-  ui: { mask_headers: boolean; mask_list: string[]; tree_expand_depth: number };
+  ui: { mask_headers: boolean; mask_list: string[]; tree_expand_depth: number; language: "en" | "de" };
 }
 
 export interface Status {
@@ -120,6 +120,8 @@ export interface Rule {
   phase: RulePhase;
   action: RuleAction;
   params: Record<string, string | number>;
+  max_hits?: number; // switches itself off after this many hits (0 = unlimited)
+  hits?: number;
 }
 
 /** A flow held by an intercept rule, waiting for a decision in the UI. */

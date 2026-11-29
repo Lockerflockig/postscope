@@ -1,3 +1,5 @@
+import { t } from "../i18n";
+
 const pad = (n: number, w = 2) => String(n).padStart(w, "0");
 
 export function fmtDateTime(ms: number): string {
@@ -27,7 +29,7 @@ export function fmtDuration(ms: number | null | undefined): string {
 export function fmtRelative(ms: number): string {
   const diff = ms - Date.now();
   const s = fmtDuration(Math.abs(diff));
-  return diff <= 0 ? `vor ${s}` : `in ${s}`;
+  return diff <= 0 ? t("{d} ago", { d: s }) : t("in {d}", { d: s });
 }
 
 export function fmtBytes(n: number | null | undefined): string {

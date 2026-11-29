@@ -1,6 +1,8 @@
 """Detect and launch Chromium / Firefox with an isolated test profile."""
 from __future__ import annotations
 
+from .i18n import tr
+
 import base64
 import hashlib
 import os
@@ -114,7 +116,7 @@ def _firefox_prefs(proxy_port: int) -> str:
 def _firefox_install_cert(profile: Path, ca_pem: Path) -> tuple[bool, str]:
     certutil = _find_nss_certutil()
     if not certutil:
-        return False, "NSS-certutil nicht gefunden"
+        return False, tr("NSS certutil not found")
     db = f"sql:{profile}"
     try:
         if not (profile / "cert9.db").exists():
@@ -123,9 +125,9 @@ def _firefox_install_cert(profile: Path, ca_pem: Path) -> tuple[bool, str]:
             [certutil, "-A", "-n", "PostScope mitmproxy CA", "-t", "C,,", "-i", str(ca_pem), "-d", db],
             check=True, capture_output=True, timeout=20,
         )
-        return True, "Zertifikat im Testprofil installiert"
+        return True, tr("Certificate installed in the test profile")
     except (subprocess.SubprocessError, OSError) as e:
-        return False, f"certutil fehlgeschlagen: {e}"
+        return False, tr("certutil failed: {err}", err=e)
 
 
 def _spawn(args: list[str]) -> None:
@@ -141,7 +143,7 @@ def launch(settings: dict, data_dir: Path, confdir: Path, proxy_port: int) -> di
     kind = settings.get("kind", "chromium")
     exe = settings.get("path") or next(iter(detect(kind)), None)
     if not exe:
-        raise RuntimeError(f"Kein {kind}-Browser gefunden. Bitte Pfad in den Einstellungen angeben.")
+        raise RuntimeError(tr("No {kind} browser found. Please set the path in the settings.", kind=kind))
     profile = Path(settings.get("profile_dir") or (data_dir / "profiles" / kind))
     profile.mkdir(parents=True, exist_ok=True)
     ca_pem, _ = ca_paths(confdir)
@@ -159,10 +161,9 @@ def launch(settings: dict, data_dir: Path, confdir: Path, proxy_port: int) -> di
         if not ok:
             # mitmproxy serves its CA on http://mitm.it when browsing through the proxy
             start_url = "http://mitm.it"
-            info["hint"] = (
-                "Zertifikat konnte nicht automatisch installiert werden. Auf der geöffneten Seite mitm.it "
-                "das Firefox-Zertifikat herunterladen und 'Websites identifizieren' bestätigen. "
-                "Das ist pro Testprofil nur einmal nötig."
+            info["hint"] = tr(
+                "The certificate could not be installed automatically. On the opened page mitm.it download the Firefox "
+                "certificate and confirm 'Trust this CA to identify websites'. This is needed only once per test profile."
             )
         args = [exe, "-profile", str(profile), "-no-remote", *extra, start_url]
     else:
@@ -181,7 +182,7 @@ def launch(settings: dict, data_dir: Path, confdir: Path, proxy_port: int) -> di
         if ca_pem.exists():
             args.insert(2, f"--ignore-certificate-errors-spki-list={spki_hash(ca_pem)}")
             info["cert_installed"] = True
-            info["cert_message"] = "Zertifikat per SPKI-Pinning im Testprofil akzeptiert"
+            info["cert_message"] = tr("Certificate accepted in the test profile via SPKI pinning")
     _spawn(args)
     info["args"] = args
     return info

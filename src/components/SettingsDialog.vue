@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { reactive, ref } from "vue";
 import { api } from "../api";
+import { setLang, t } from "../i18n";
 import { run, state, toast } from "../state";
 import type { Settings } from "../types";
 
@@ -22,7 +23,7 @@ async function detect() {
   detected.value = (await run(() => api.get<{ chromium: string[]; firefox: string[] }>("/api/browser/detect"))) ?? null;
 }
 
-const lines = (t: string) => t.split("\n").map((x) => x.trim()).filter(Boolean);
+const lines = (text: string) => text.split("\n").map((x) => x.trim()).filter(Boolean);
 
 async function save() {
   s.capture.include = lines(include.value);
@@ -32,6 +33,7 @@ async function save() {
   const r = await run(() => api.put<{ settings: Settings; notes: string[] }>("/api/settings", s));
   if (r) {
     state.settings = r.settings;
+    setLang(r.settings.ui.language);
     for (const n of r.notes) toast(n);
     state.showSettings = false;
   }
@@ -41,93 +43,93 @@ async function save() {
 <template>
   <div class="modal-bg" @click.self="state.showSettings = false">
     <div class="modal">
-      <h2>Einstellungen</h2>
+      <h2>{{ t("Settings") }}</h2>
 
       <fieldset>
-        <legend>Mitschnitt</legend>
+        <legend>{{ t("Capture") }}</legend>
         <div class="field">
-          <span>Methoden</span>
+          <span>{{ t("Methods") }}</span>
           <div class="chips">
             <label v-for="m in METHODS" :key="m" class="chip" :class="{ on: s.capture.methods.includes(m) }">
               <input type="checkbox" :checked="s.capture.methods.includes(m)" @change="toggleMethod(m)" />{{ m }}
             </label>
           </div>
-          <small>Keine ausgewählt = alle Methoden</small>
+          <small>{{ t("None selected = all methods") }}</small>
         </div>
         <div class="field">
-          <span>Nur diese Endpunkte (einer pro Zeile)</span>
+          <span>{{ t("Only these endpoints (one per line)") }}</span>
           <textarea v-model="include" rows="3" placeholder="/api/login&#10;*.example.com/api/*&#10;re:^https://api\.foo\.de/v[12]/" />
-          <small>Text = enthält · Glob mit * ? · <code>re:</code> = Regex · leer = alles</small>
+          <small>{{ t("Text = contains · glob with * ? ·") }} <code>re:</code> = regex · {{ t("empty = everything") }}</small>
         </div>
         <div class="field">
-          <span>Ausschließen</span>
+          <span>{{ t("Exclude") }}</span>
           <textarea v-model="exclude" rows="2" placeholder="/telemetry&#10;*google-analytics*" />
         </div>
-        <label class="check"><input v-model="s.capture.store_responses" type="checkbox" /> Responses speichern</label>
-        <label class="check"><input v-model="s.capture.websocket" type="checkbox" /> WebSocket-Nachrichten mitschneiden (ws/wss)</label>
+        <label class="check"><input v-model="s.capture.store_responses" type="checkbox" /> {{ t("Store responses") }}</label>
+        <label class="check"><input v-model="s.capture.websocket" type="checkbox" /> {{ t("Capture WebSocket messages (ws/wss)") }}</label>
         <template v-if="s.capture.websocket">
           <div class="field inline">
-            <span>Richtung</span>
+            <span>{{ t("Direction") }}</span>
             <select v-model="s.capture.ws_directions">
-              <option value="both">beide</option>
-              <option value="client">nur Browser → Server</option>
-              <option value="server">nur Server → Browser</option>
+              <option value="both">{{ t("both") }}</option>
+              <option value="client">{{ t("only browser → server") }}</option>
+              <option value="server">{{ t("only server → browser") }}</option>
             </select>
           </div>
-          <label class="check"><input v-model="s.capture.ws_skip_ping" type="checkbox" /> Ping/Pong/Heartbeat-Nachrichten überspringen</label>
-          <small>Für WebSockets gelten Einschließen/Ausschließen (auf die Socket-URL), aber nicht die Methoden.</small>
+          <label class="check"><input v-model="s.capture.ws_skip_ping" type="checkbox" /> {{ t("Skip ping/pong/heartbeat messages") }}</label>
+          <small>{{ t("For WebSockets, include/exclude apply (to the socket URL), the methods don't.") }}</small>
         </template>
         <div class="field inline">
-          <span>Max. Body-Größe (MB)</span>
+          <span>{{ t("Max. body size (MB)") }}</span>
           <input type="number" min="1" :value="s.capture.max_body_bytes / 1048576"
             @input="s.capture.max_body_bytes = Number(($event.target as HTMLInputElement).value) * 1048576" />
         </div>
       </fieldset>
 
       <fieldset>
-        <legend>Browser</legend>
+        <legend>{{ t("Browser") }}</legend>
         <div class="field inline">
-          <span>Browser</span>
+          <span>{{ t("Browser") }}</span>
           <select v-model="s.browser.kind">
             <option value="chromium">Chromium / Chrome / Edge</option>
             <option value="firefox">Firefox</option>
           </select>
         </div>
         <div class="field">
-          <span>Pfad (leer = automatisch)</span>
+          <span>{{ t("Path (empty = automatic)") }}</span>
           <div class="row-inline">
-            <input v-model="s.browser.path" placeholder="automatisch erkennen" />
-            <button @click="detect">Suchen</button>
+            <input v-model="s.browser.path" :placeholder="t('detect automatically')" />
+            <button @click="detect">{{ t("Search") }}</button>
           </div>
           <div v-if="detected" class="detected">
             <div v-for="p in detected[s.browser.kind]" :key="p" class="link" @click="s.browser.path = p">{{ p }}</div>
-            <div v-if="!detected[s.browser.kind].length" class="dim">Nichts gefunden</div>
+            <div v-if="!detected[s.browser.kind].length" class="dim">{{ t("Nothing found") }}</div>
           </div>
         </div>
         <div class="field">
-          <span>Profil-Ordner (leer = im Datenordner)</span>
+          <span>{{ t("Profile folder (empty = in the data folder)") }}</span>
           <input v-model="s.browser.profile_dir" />
         </div>
         <div class="field">
-          <span>Zusätzliche Startparameter</span>
+          <span>{{ t("Additional start parameters") }}</span>
           <input v-model="s.browser.extra_args" placeholder="--auto-open-devtools-for-tabs" />
         </div>
         <div class="field">
-          <span>Startseite</span>
+          <span>{{ t("Start page") }}</span>
           <input v-model="s.browser.start_url" />
         </div>
         <template v-if="s.browser.kind === 'chromium'">
           <div class="field inline">
-            <span>DevTools-Port (Drosselung)</span>
+            <span>{{ t("DevTools port (throttling, automation)") }}</span>
             <input v-model.number="s.browser.cdp_port" type="number" min="0" max="65535" />
           </div>
-          <small class="dim">Für „Netz: …“ oben. Nur 127.0.0.1, 0 = aus. Wirkt ab dem nächsten Browser-Start.</small>
+          <small class="dim">{{ t("For \"Network: …\" and automation. 127.0.0.1 only, 0 = off. Applies from the next browser start.") }}</small>
           <div class="field inline">
-            <span>Eigene Drosselung: Latenz (ms)</span>
+            <span>{{ t("Custom throttling: latency (ms)") }}</span>
             <input v-model.number="s.throttle.latency_ms" type="number" min="0" />
           </div>
           <div class="field inline">
-            <span>Download / Upload (KB/s, 0 = unbegrenzt)</span>
+            <span>{{ t("Download / upload (KB/s, 0 = unlimited)") }}</span>
             <input v-model.number="s.throttle.down_kbs" type="number" min="0" />
             <input v-model.number="s.throttle.up_kbs" type="number" min="0" />
           </div>
@@ -135,54 +137,61 @@ async function save() {
       </fieldset>
 
       <fieldset>
-        <legend>Netzwerk</legend>
+        <legend>{{ t("Network") }}</legend>
         <div class="field inline">
-          <span>Proxy-Port</span>
+          <span>{{ t("Proxy port") }}</span>
           <input v-model.number="s.proxy_port" type="number" min="1" max="65535" />
         </div>
         <div class="field inline">
-          <span>API-Port</span>
+          <span>{{ t("API port") }}</span>
           <input v-model.number="s.api_port" type="number" min="1" max="65535" />
-          <small>Neustart nötig</small>
+          <small>{{ t("Restart required") }}</small>
         </div>
         <label class="check"><input v-model="s.upstream_insecure" type="checkbox" />
-          Ungültige/selbstsignierte Zertifikate der Zielserver akzeptieren (lokale Testserver)</label>
+          {{ t("Accept invalid/self-signed certificates of target servers (local test servers)") }}</label>
         <div class="field inline">
-          <span>Intercept-Timeout (s)</span>
+          <span>{{ t("Intercept timeout (s)") }}</span>
           <input v-model.number="s.intercept_timeout_s" type="number" min="0" />
-          <small>Angehaltene Requests/Responses werden danach unverändert freigegeben. 0 = nie.</small>
+          <small>{{ t("Held requests/responses are then released unchanged. 0 = never.") }}</small>
         </div>
       </fieldset>
 
       <fieldset>
-        <legend>Anzeige</legend>
-        <label class="check"><input v-model="s.ui.mask_headers" type="checkbox" /> Sensible Header maskieren</label>
+        <legend>{{ t("Display") }}</legend>
+        <div class="field inline">
+          <span>{{ t("Language") }}</span>
+          <select v-model="s.ui.language">
+            <option value="en">English</option>
+            <option value="de">Deutsch</option>
+          </select>
+        </div>
+        <label class="check"><input v-model="s.ui.mask_headers" type="checkbox" /> {{ t("Mask sensitive headers") }}</label>
         <div class="field">
-          <span>Maskierte Header</span>
+          <span>{{ t("Masked headers") }}</span>
           <input v-model="maskList" />
         </div>
         <div class="field inline">
-          <span>JSON-Baum aufklappen bis Ebene</span>
+          <span>{{ t("Expand JSON tree up to level") }}</span>
           <input v-model.number="s.ui.tree_expand_depth" type="number" min="0" max="20" />
         </div>
       </fieldset>
 
       <fieldset>
-        <legend>Wiederholungen</legend>
-        <label class="check"><input v-model="s.repeat.highlight" type="checkbox" /> Wiederholte Requests hervorheben</label>
-        <small>Gleicher Endpunkt und gleicher Inhalt (Body + Query) wie der vorherige Request dieses Endpunkts.</small>
-        <label class="check"><input v-model="s.repeat.ignore_timestamps" type="checkbox" /> Timestamps nicht als Unterschied werten</label>
+        <legend>{{ t("Repeats") }}</legend>
+        <label class="check"><input v-model="s.repeat.highlight" type="checkbox" /> {{ t("Highlight repeated requests") }}</label>
+        <small>{{ t("Same endpoint and same content (body + query) as the previous request of this endpoint.") }}</small>
+        <label class="check"><input v-model="s.repeat.ignore_timestamps" type="checkbox" /> {{ t("Don't count timestamps as a difference") }}</label>
         <div class="field">
-          <span>Ignorierte Felder (Body und Query, jede Ebene)</span>
+          <span>{{ t("Ignored fields (body and query, any level)") }}</span>
           <input v-model="ignoreKeys" placeholder="t, ts, nonce" />
         </div>
       </fieldset>
 
-      <div class="dim small-info">Datenordner: {{ state.status?.data_dir }}</div>
+      <div class="dim small-info">{{ t("Data folder: {path}", { path: state.status?.data_dir ?? "" }) }}</div>
 
       <div class="modal-actions">
-        <button @click="state.showSettings = false">Abbrechen</button>
-        <button class="primary" @click="save">Speichern</button>
+        <button @click="state.showSettings = false">{{ t("Cancel") }}</button>
+        <button class="primary" @click="save">{{ t("Save") }}</button>
       </div>
     </div>
   </div>

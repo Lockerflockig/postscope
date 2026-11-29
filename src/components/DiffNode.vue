@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../i18n";
 import { computed, ref } from "vue";
 import type { DiffNode } from "../util/diff";
 import { detectTimestamp } from "../util/detect";
@@ -41,7 +42,7 @@ const numDelta = computed(() => {
         <span class="caret">{{ open ? "▾" : "▸" }}</span>
         <span v-if="k !== undefined" class="key">{{ k }}</span><span v-if="k !== undefined" class="colon">:</span>
         <span class="brace">{{ node.kind === "array" ? "[ ]" : "{ }" }}</span>
-        <span v-if="changes" class="badge chg">{{ changes }} Änderung{{ changes === 1 ? "" : "en" }}</span>
+        <span v-if="changes" class="badge chg">{{ changes === 1 ? t("1 change") : t("{n} changes", { n: changes }) }}</span>
       </div>
       <div v-if="open" class="jchildren">
         <DiffNode v-for="[ck, cn] in children" :key="ck" :k="ck" :node="cn" :depth="depth + 1" :only-changes="onlyChanges" />

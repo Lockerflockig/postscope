@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { apiBase } from "../api";
+import { t } from "../i18n";
 import { run, state, toast } from "../state";
 import type { BodyView } from "../types";
 import { fmtBytes } from "../util/format";
@@ -46,9 +47,9 @@ const fileName = computed(() => {
 async function download() {
   await run(async () => {
     const r = await fetch(rawUrl.value);
-    if (!r.ok) throw new Error(`Download fehlgeschlagen: HTTP ${r.status}`);
+    if (!r.ok) throw new Error(t("Download failed: HTTP {status}", { status: r.status }));
     const saved = await saveBytes(new Uint8Array(await r.arrayBuffer()), fileName.value);
-    if (saved) toast(`Gespeichert: ${saved}`);
+    if (saved) toast(t("Saved: {path}", { path: saved }));
   });
 }
 
@@ -66,21 +67,21 @@ async function copy() {
   <div class="body">
     <div class="body-bar">
       <span class="dim">{{ body.ctype || "–" }} · {{ fmtBytes(body.size ?? 0) }}</span>
-      <span v-if="body.truncated" class="badge warn">gekürzt gespeichert</span>
+      <span v-if="body.truncated" class="badge warn">{{ t("stored truncated") }}</span>
       <span class="spacer" />
       <template v-if="structured">
-        <button class="small" @click="expandAll(99)">Alle auf</button>
-        <button class="small" @click="expandAll(1)">Alle zu</button>
+        <button class="small" @click="expandAll(99)">{{ t("Expand all") }}</button>
+        <button class="small" @click="expandAll(1)">{{ t("Collapse all") }}</button>
         <button class="small" :class="{ on: raw }" @click="raw = !raw">Raw</button>
       </template>
-      <button v-if="body.text !== undefined" class="small" @click="copy">Kopieren</button>
+      <button v-if="body.text !== undefined" class="small" @click="copy">{{ t("Copy") }}</button>
       <button v-if="body.size && inTauri" class="small" @click="download">Download</button>
       <a v-else-if="body.size" class="small btnlink" :href="rawUrl" :download="fileName">Download</a>
     </div>
 
-    <div v-if="body.kind === 'pending'" class="empty">Warte auf Antwort …</div>
-    <div v-else-if="body.kind === 'empty'" class="empty">Kein Body</div>
-    <div v-else-if="body.kind === 'not_stored'" class="empty">Nicht gespeichert (Einstellungen → Responses speichern)</div>
+    <div v-if="body.kind === 'pending'" class="empty">{{ t("Waiting for the response …") }}</div>
+    <div v-else-if="body.kind === 'empty'" class="empty">{{ t("No body") }}</div>
+    <div v-else-if="body.kind === 'not_stored'" class="empty">{{ t("Not stored (Settings → Store responses)") }}</div>
     <template v-else-if="structured">
       <pre v-if="raw" class="code">{{ body.kind === "json" ? pretty : body.text ?? JSON.stringify(body.data, null, 2) }}</pre>
       <div v-else class="tree">

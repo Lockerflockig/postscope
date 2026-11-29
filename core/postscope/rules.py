@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import random
-from typing import Any
+import time
+from typing import Any, Awaitable, Callable
 
 from mitmproxy import http
 
@@ -18,6 +19,7 @@ from .capture import _match_one
 from .config import Config
 from .intercept import Interceptor
 from .store import Store
+from .i18n import tr
 
 ACTIONS = ("intercept", "block", "respond", "delay", "bandwidth", "fail", "drop_response", "truncate")
 PHASES = ("request", "response")
@@ -38,7 +40,9 @@ DEFAULT_PARAMS: dict[str, dict[str, Any]] = {
     "fail": {"percent": 50, "mode": "kill", "status": 503},
     # the server gets and processes the request, its response never reaches the browser:
     # "kill" = connection error right away, "hang" = no answer until hang_s, then disconnect
-    "drop_response": {"percent": 100, "mode": "kill", "hang_s": 120},
+    # outage_s > 0: at the same moment the "network" fails for that long: open WebSockets to the
+    # host are cut and new connections to it fail (what makes an app show its network warning)
+    "drop_response": {"percent": 100, "mode": "kill", "hang_s": 120, "outage_s": 0},
     # cut the response body after N bytes or to N percent
     "truncate": {"mode": "percent", "value": 50},
 }
@@ -50,10 +54,10 @@ def normalize_rule(data: dict) -> dict:
     """Validate and complete a rule coming from the API. Raises ValueError."""
     action = data.get("action")
     if action not in ACTIONS:
-        raise ValueError(f"Unbekannte Aktion: {action}")
+        raise ValueError(tr("Unknown action: {name}", name=action))
     phase = FIXED_PHASE.get(action) or data.get("phase") or "request"
     if phase not in PHASES:
-        raise ValueError(f"Unbekannte Phase: {phase}")
+        raise ValueError(tr("Unknown phase: {name}", name=phase))
     params = {**DEFAULT_PARAMS[action], **(data.get("params") or {})}
     methods = [str(m).upper() for m in (data.get("methods") or []) if str(m).strip()]
     return {
@@ -64,6 +68,7 @@ def normalize_rule(data: dict) -> dict:
         "phase": phase,
         "action": action,
         "params": params,
+        "max_hits": max(0, int(data.get("max_hits") or 0)),
     }
 
 
@@ -95,14 +100,38 @@ def _transfer_delay(size: int, kbs: float) -> float:
     return size / (kbs * 1024) if kbs > 0 else 0.0
 
 
-_DECISION_TEXT = {"resume": "freigegeben", "edited": "bearbeitet", "drop": "verworfen", "timeout": "Timeout, unverändert"}
+def _abort_connection(flow: http.HTTPFlow) -> None:
+    """Cut the flow's connections abruptly (no close handshake), like a dead network.
+
+    flow.kill() can't stop a flow in transit, e.g. an idle WebSocket (mitmproxy issue #4711), so the
+    transports are aborted through the proxy server's connection registry. Falls back to kill()."""
+    try:
+        from mitmproxy import ctx
+
+        handler = ctx.master.addons.get("proxyserver").connections.get(flow.client_conn.id)
+        if handler is not None:
+            for io in list(handler.transports.values()):
+                if io.writer is not None:
+                    io.writer.transport.abort()
+            return
+    except Exception:  # noqa: BLE001 - internal API, keep the fallback
+        pass
+    if flow.killable:
+        flow.kill()
+
+
+_DECISION_TEXT = {"resume": "released", "edited": "edited", "drop": "dropped", "timeout": "timeout, unchanged"}
 
 
 class Rules:
-    def __init__(self, store: Store, config: Config, interceptor: Interceptor):
+    def __init__(self, store: Store, config: Config, interceptor: Interceptor,
+                 broadcast: Callable[[dict], Awaitable[None]] | None = None):
         self.store = store
         self.config = config
         self.interceptor = interceptor
+        self.broadcast = broadcast
+        self.outages: dict[str, float] = {}  # host -> end of the simulated outage (unix time)
+        self.ws_flows: set[http.HTTPFlow] = set()  # open WebSockets (cut during an outage)
         self.rules: list[dict] = []
         self.reload()
 
@@ -120,83 +149,139 @@ class Rules:
     async def _intercept(self, flow: http.HTTPFlow, phase: str, rule: dict) -> bool:
         """Hold the flow; returns True if it was dropped."""
         timeout = float(self.config["intercept_timeout_s"] or 0)
+        self._fire(flow, rule)  # counts when it is held; the decision is appended below
         decision = await self.interceptor.hold(flow, phase, rule["name"], timeout)
-        _mark(flow, rule, "angehalten, " + _DECISION_TEXT.get(decision, decision))
+        flow.metadata["postscope_rules"][-1] += " (" + tr("held, {decision}", decision=tr(_DECISION_TEXT.get(decision, decision))) + ")"
         return decision == "drop"
 
+    # ---------- hits / auto-off ----------
+    def _fire(self, flow: http.HTTPFlow, rule: dict, detail: str = "") -> None:
+        """Rule applied to this flow: note it on the flow and count the hit (auto-off after max_hits).
+
+        Counted right away (in memory), so a retry sent while the first request still hangs is
+        already past the limit."""
+        _mark(flow, rule, detail)
+        rule["hits"] = int(rule.get("hits") or 0) + 1
+        limit = int(rule.get("max_hits") or 0)
+        off = bool(limit) and rule["hits"] >= limit
+        if off:
+            rule["enabled"] = False
+        self.store.record_rule_hit(rule["id"], rule["hits"], off)
+        if self.broadcast:
+            asyncio.get_running_loop().create_task(self.broadcast({"type": "rules", "rules": self.store.list_rules()}))
+
+    # ---------- simulated outage (drop_response with outage_s) ----------
+    def _start_outage(self, host: str, seconds: float) -> None:
+        self.outages[host] = max(self.outages.get(host, 0.0), time.time() + seconds)
+        for f in list(self.ws_flows):
+            if f.request.pretty_host == host:
+                _abort_connection(f)  # open WebSockets to this host die with the "network"
+
+    def _outage_left(self, host: str) -> float:
+        left = self.outages.get(host, 0.0) - time.time()
+        return left if left > 0 else 0.0
+
+    def websocket_start(self, flow: http.HTTPFlow) -> None:
+        self.ws_flows.add(flow)
+
+    def websocket_end(self, flow: http.HTTPFlow) -> None:
+        self.ws_flows.discard(flow)
+
+    # ---------- hooks ----------
     async def request(self, flow: http.HTTPFlow) -> None:
+        left = self._outage_left(flow.request.pretty_host)
+        if left:
+            flow.metadata.setdefault("postscope_rules", []).append(tr("outage simulated ({s:.1f} s left)", s=left))
+            flow.kill()
+            return
         for rule in self._matching(flow, "request"):
-            p = rule["params"]
-            a = rule["action"]
-            if a == "intercept":
-                if await self._intercept(flow, "request", rule):
-                    return
-            elif a == "bandwidth":
-                size = len(flow.request.raw_content or b"")
-                s = _transfer_delay(size, float(p.get("kbs", 0)))
-                _mark(flow, rule, f"Upload {size} B @ {p.get('kbs')} KB/s = +{s * 1000:.0f} ms")
-                await asyncio.sleep(s)
-            elif a == "delay":
-                ms = max(0, float(p.get("ms", 0)) + random.uniform(0, max(0, float(p.get("jitter_ms", 0)))))
-                _mark(flow, rule, f"+{ms:.0f} ms")
-                await asyncio.sleep(ms / 1000)
-            elif a == "block":
-                _mark(flow, rule, "Verbindung getrennt")
-                flow.kill()
+            if await self._request_rule(flow, rule):
                 return
-            elif a == "respond":
-                status = int(p.get("status", 200))
-                flow.response = http.Response.make(status, str(p.get("body", "")).encode(), _parse_headers(p.get("headers", "")))
-                _mark(flow, rule, f"Antwort {status}")
-                return
-            elif a == "fail":
-                if random.uniform(0, 100) < float(p.get("percent", 0)):
-                    if p.get("mode") == "status":
-                        status = int(p.get("status", 503))
-                        flow.response = http.Response.make(status, b"", [(b"Content-Type", b"text/plain")])
-                        _mark(flow, rule, f"Fehler {status}")
-                    else:
-                        _mark(flow, rule, "Verbindung getrennt")
-                        flow.kill()
-                    return
+
+    async def _request_rule(self, flow: http.HTTPFlow, rule: dict) -> bool:
+        """Apply one request rule; True = stop processing this flow."""
+        p = rule["params"]
+        a = rule["action"]
+        if a == "intercept":
+            return await self._intercept(flow, "request", rule)
+        if a == "bandwidth":
+            size = len(flow.request.raw_content or b"")
+            s = _transfer_delay(size, float(p.get("kbs", 0)))
+            self._fire(flow, rule, f"Upload {size} B @ {p.get('kbs')} KB/s = +{s * 1000:.0f} ms")
+            await asyncio.sleep(s)
+        elif a == "delay":
+            ms = max(0, float(p.get("ms", 0)) + random.uniform(0, max(0, float(p.get("jitter_ms", 0)))))
+            self._fire(flow, rule, f"+{ms:.0f} ms")
+            await asyncio.sleep(ms / 1000)
+        elif a == "block":
+            self._fire(flow, rule, tr("connection cut"))
+            flow.kill()
+            return True
+        elif a == "respond":
+            status = int(p.get("status", 200))
+            flow.response = http.Response.make(status, str(p.get("body", "")).encode(), _parse_headers(p.get("headers", "")))
+            self._fire(flow, rule, tr("response {status}", status=status))
+            return True
+        elif a == "fail":
+            if random.uniform(0, 100) < float(p.get("percent", 0)):
+                if p.get("mode") == "status":
+                    status = int(p.get("status", 503))
+                    flow.response = http.Response.make(status, b"", [(b"Content-Type", b"text/plain")])
+                    self._fire(flow, rule, tr("error {status}", status=status))
+                else:
+                    self._fire(flow, rule, tr("connection cut"))
+                    flow.kill()
+                return True
+        return False
 
     async def response(self, flow: http.HTTPFlow) -> None:
         if flow.response is None:
             return
         for rule in self._matching(flow, "response"):
-            p = rule["params"]
-            a = rule["action"]
-            if a == "intercept":
-                if await self._intercept(flow, "response", rule):
-                    return
-            elif a == "bandwidth":
-                size = len(flow.response.raw_content or b"")
-                s = _transfer_delay(size, float(p.get("kbs", 0)))
-                _mark(flow, rule, f"Download {size} B @ {p.get('kbs')} KB/s = +{s * 1000:.0f} ms")
-                await asyncio.sleep(s)
-            elif a == "delay":
-                ms = max(0, float(p.get("ms", 0)) + random.uniform(0, max(0, float(p.get("jitter_ms", 0)))))
-                _mark(flow, rule, f"+{ms:.0f} ms")
-                await asyncio.sleep(ms / 1000)
-            elif a == "drop_response":
-                if random.uniform(0, 100) >= float(p.get("percent", 100)):
-                    continue
-                if p.get("mode") == "hang":
-                    hang = max(0.0, float(p.get("hang_s", 120)))
-                    _mark(flow, rule, f"Antwort zurückgehalten, nach {hang:.0f} s getrennt")
-                    await asyncio.sleep(hang)
-                else:
-                    _mark(flow, rule, "Antwort verworfen, Verbindung getrennt")
-                flow.kill()
+            if await self._response_rule(flow, rule):
                 return
-            elif a == "truncate":
-                content = flow.response.get_content(strict=False) or b""
-                value = float(p.get("value", 0))
-                n = int(len(content) * value / 100) if p.get("mode") == "percent" else int(value)
-                n = max(0, min(n, len(content)))
-                if n < len(content):
-                    # store decoded, cut body; mitmproxy fixes Content-Length / drops Content-Encoding
-                    flow.response.headers.pop("content-encoding", None)
-                    flow.response.content = content[:n]
-                    _mark(flow, rule, f"{n} von {len(content)} B")
+
+    async def _response_rule(self, flow: http.HTTPFlow, rule: dict) -> bool:
+        """Apply one response rule; True = stop processing this flow."""
+        p = rule["params"]
+        a = rule["action"]
+        if a == "intercept":
+            return await self._intercept(flow, "response", rule)
+        if a == "bandwidth":
+            size = len(flow.response.raw_content or b"")
+            s = _transfer_delay(size, float(p.get("kbs", 0)))
+            self._fire(flow, rule, f"Download {size} B @ {p.get('kbs')} KB/s = +{s * 1000:.0f} ms")
+            await asyncio.sleep(s)
+        elif a == "delay":
+            ms = max(0, float(p.get("ms", 0)) + random.uniform(0, max(0, float(p.get("jitter_ms", 0)))))
+            self._fire(flow, rule, f"+{ms:.0f} ms")
+            await asyncio.sleep(ms / 1000)
+        elif a == "drop_response":
+            if random.uniform(0, 100) >= float(p.get("percent", 100)):
+                return False
+            outage = max(0.0, float(p.get("outage_s", 0) or 0))
+            extra = tr(", outage {s:.0f} s incl. WebSockets", s=outage) if outage else ""
+            if p.get("mode") == "hang":
+                hang = max(0.0, float(p.get("hang_s", 120)))
+                self._fire(flow, rule, tr("response held back, disconnected after {s:.0f} s{extra}", s=hang, extra=extra))
+                if outage:
+                    self._start_outage(flow.request.pretty_host, outage)
+                await asyncio.sleep(hang)
+            else:
+                self._fire(flow, rule, tr("response dropped, connection cut{extra}", extra=extra))
+                if outage:
+                    self._start_outage(flow.request.pretty_host, outage)
+            flow.kill()
+            return True
+        elif a == "truncate":
+            content = flow.response.get_content(strict=False) or b""
+            value = float(p.get("value", 0))
+            n = int(len(content) * value / 100) if p.get("mode") == "percent" else int(value)
+            n = max(0, min(n, len(content)))
+            if n < len(content):
+                # store decoded, cut body; mitmproxy fixes Content-Length / drops Content-Encoding
+                flow.response.headers.pop("content-encoding", None)
+                flow.response.content = content[:n]
+                self._fire(flow, rule, tr("{n} of {total} B", n=n, total=len(content)))
+        return False
 

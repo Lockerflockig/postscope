@@ -1,0 +1,110 @@
+"""Core messages (errors, ⚑ rule notes, reports, test results): English source texts, German table.
+
+tr("Text {name}", name=x) translates and fills str.format placeholders. The language follows
+the setting ui.language (set_language() at startup and on settings changes). Missing
+translations fall back to English. Texts stored at capture time (⚑ notes) keep their language.
+"""
+from __future__ import annotations
+
+_lang = "en"
+
+
+def set_language(lang: str | None) -> None:
+    global _lang
+    _lang = lang if lang in ("en", "de") else "en"
+
+
+def language() -> str:
+    return _lang
+
+
+def tr(text: str, **kw: object) -> str:
+    s = DE.get(text, text) if _lang == "de" else text
+    return s.format(**kw) if kw else s
+
+
+DE: dict[str, str] = {
+    # ---------- API ----------
+    "Proxy port applied": "Proxy-Port übernommen",
+    "Proxy port could not be set: {err}": "Proxy-Port konnte nicht gesetzt werden: {err}",
+    "API port takes effect after restarting the app": "API-Port wird nach Neustart der App aktiv",
+    "Flow not found": "Flow nicht gefunden",
+    "Unknown format: {fmt}": "Unbekanntes Format: {fmt}",
+    "No requests selected": "Keine Requests ausgewählt",
+    "Rule not found": "Regel nicht gefunden",
+    "decision must be resume or drop": "decision muss resume oder drop sein",
+    "No longer held (timeout or already decided)": "Nicht mehr angehalten (Timeout oder bereits entschieden)",
+    "Unknown profile: {name}": "Unbekanntes Profil: {name}",
+    "Test not found": "Test nicht gefunden",
+    "Not a PostScope test file (JSON export)": "Keine PostScope-Testdatei (JSON-Export)",
+    "Test is running": "Test läuft gerade",
+    "CA not created yet": "CA noch nicht erzeugt",
+    # ---------- browser ----------
+    "NSS certutil not found": "NSS-certutil nicht gefunden",
+    "Certificate installed in the test profile": "Zertifikat im Testprofil installiert",
+    "certutil failed: {err}": "certutil fehlgeschlagen: {err}",
+    "No {kind} browser found. Please set the path in the settings.":
+        "Kein {kind}-Browser gefunden. Bitte Pfad in den Einstellungen angeben.",
+    "The certificate could not be installed automatically. On the opened page mitm.it download the Firefox "
+    "certificate and confirm 'Trust this CA to identify websites'. This is needed only once per test profile.":
+        "Zertifikat konnte nicht automatisch installiert werden. Auf der geöffneten Seite mitm.it das "
+        "Firefox-Zertifikat herunterladen und 'Websites identifizieren' bestätigen. Das ist pro Testprofil nur einmal nötig.",
+    "Certificate accepted in the test profile via SPKI pinning": "Zertifikat per SPKI-Pinning im Testprofil akzeptiert",
+    # ---------- CDP / throttling ----------
+    "No Chromium with DevTools port {port} reachable. Start the test browser via PostScope (Chromium/Chrome/Edge, Settings → Browser).":
+        "Kein Chromium mit DevTools-Port {port} erreichbar. Testbrowser über PostScope starten (Chromium/Chrome/Edge, Einstellungen → Browser).",
+    "No tab is open in the test browser.": "Im Testbrowser ist kein Tab offen.",
+    "DevTools connection closed (tab or browser closed?)": "DevTools-Verbindung geschlossen (Tab oder Browser zu?)",
+    "{method}: no answer from the browser": "{method}: keine Antwort vom Browser",
+    "No Chromium with debug port {port} reachable. Start the browser via PostScope (Chromium/Chrome/Edge). Firefox is not supported.":
+        "Kein Chromium mit Debug-Port {port} erreichbar. Browser über PostScope starten (Chromium/Chrome/Edge). Firefox wird nicht unterstützt.",
+    # ---------- rules (⚑ notes) ----------
+    "Unknown action: {name}": "Unbekannte Aktion: {name}",
+    "Unknown phase: {name}": "Unbekannte Phase: {name}",
+    "released": "freigegeben",
+    "edited": "bearbeitet",
+    "dropped": "verworfen",
+    "timeout, unchanged": "Timeout, unverändert",
+    "held, {decision}": "angehalten, {decision}",
+    "outage simulated ({s:.1f} s left)": "Ausfall simuliert (noch {s:.1f} s)",
+    "connection cut": "Verbindung getrennt",
+    "response {status}": "Antwort {status}",
+    "error {status}": "Fehler {status}",
+    ", outage {s:.0f} s incl. WebSockets": ", Ausfall {s:.0f} s inkl. WebSockets",
+    "response held back, disconnected after {s:.0f} s{extra}": "Antwort zurückgehalten, nach {s:.0f} s getrennt{extra}",
+    "response dropped, connection cut{extra}": "Antwort verworfen, Verbindung getrennt{extra}",
+    "{n} of {total} B": "{n} von {total} B",
+    # ---------- automation ----------
+    "Page doesn't finish loading (timeout)": "Seite lädt nicht fertig (Timeout)",
+    "No selector": "Kein Selektor",
+    "Element not visible": "Element nicht sichtbar",
+    "Element not found: {sel}": "Element nicht gefunden: {sel}",
+    "Unknown key: {key}": "Unbekannte Taste: {key}",
+    'Text "{want}" not found (is: {got})': "Text „{want}“ nicht gefunden (ist: {got})",
+    "Already running (recording or replay)": "Läuft bereits (Aufnahme oder Abspielen)",
+    "The script has no steps": "Das Skript hat keine Schritte",
+    'Test "{name}" – run {r}/{n}': "Test „{name}“ – Lauf {r}/{n}",
+    # ---------- export report ----------
+    "PostScope report": "PostScope-Bericht",
+    "masked": "maskiert",
+    "(truncated)": "(gekürzt)",
+    "Created {created} with PostScope {version} · {n} requests": "Erstellt {created} mit PostScope {version} · {n} Requests",
+    "Time": "Zeit",
+    "Status": "Status",
+    "Duration": "Dauer",
+    "Δt to previous": "Δt zum Vorgänger",
+    "Rules": "Regeln",
+    "Request headers": "Request-Header",
+    "Response headers": "Response-Header",
+    "Header": "Header",
+    "Value": "Wert",
+    "Request body": "Request-Body",
+    "Message": "Nachricht",
+    "Response body": "Response-Body",
+    "Changes to previous #{id} ({n})": "Änderungen zum Vorgänger #{id} ({n})",
+    "new": "neu",
+    "removed": "entfernt",
+    "none": "keine",
+    "binary, {n} B (base64, start)": "binär, {n} B (Base64, Anfang)",
+    "(whole body)": "(ganzer Body)",
+}

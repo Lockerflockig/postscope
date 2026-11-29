@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 
-DISCLAIMER = "Nur zum Testen eigener bzw. freigegebener Seiten. Vorher Erlaubnis des Seitenbetreibers einholen."
+DISCLAIMER = "Only for testing your own or permitted sites. Get the site operator's permission first."
 
 
 def _py(v: object) -> str:
@@ -27,9 +27,9 @@ def _selenium_key(key: str) -> str:
 
 def to_selenium(script: dict, cfg: dict, proxy_port: int, spki: str | None) -> str:
     lines = [
-        f"# PostScope-Test „{script['name']}“ als Selenium-Skript (Python).",
+        f"# PostScope test \"{script['name']}\" as a Selenium script (Python).",
         f"# {DISCLAIMER}",
-        "# Voraussetzung: pip install selenium   (Selenium Manager lädt den passenden chromedriver)",
+        "# Requires: pip install selenium   (Selenium Manager downloads the matching chromedriver)",
         "import time",
         "",
         "from selenium import webdriver",
@@ -43,10 +43,10 @@ def to_selenium(script: dict, cfg: dict, proxy_port: int, spki: str | None) -> s
         f"PAUSE_BETWEEN_RUNS = {float(cfg.get('pause_ms', 1000)) / 1000}  # s",
         f"STEP_DELAY = {float(cfg.get('step_delay_ms', 300)) / 1000}  # s",
         f"TIMEOUT = {float(cfg.get('timeout_ms', 10000)) / 1000}  # s",
-        "# Über PostScope mitschneiden: True setzen, PostScope muss laufen",
+        "# Capture via PostScope: set to True, PostScope must be running",
         "USE_POSTSCOPE_PROXY = False",
         f"PROXY = \"127.0.0.1:{proxy_port}\"",
-        f"POSTSCOPE_CA_SPKI = {_py(spki or '')}  # akzeptiert nur PostScopes Zertifikat",
+        f"POSTSCOPE_CA_SPKI = {_py(spki or '')}  # accepts only PostScope's certificate",
         "",
         "",
         "def find(driver, selectors, visible=True):",
@@ -146,7 +146,7 @@ def to_toml(script: dict, cfg: dict) -> str:
     if steps and steps[0].get("action") == "goto":
         steps = steps[1:]
     out = [
-        f"# PostScope-Test „{script['name']}“ im workname1-Format.",
+        f"# PostScope test \"{script['name']}\" in workname1 format.",
         f"# {DISCLAIMER}",
         f"url = {_toml_str(start)}",
         f"delay_ms = {int(cfg.get('step_delay_ms', 300))}",
@@ -197,7 +197,7 @@ def to_toml(script: dict, cfg: dict) -> str:
         elif a == "eval":
             action(type="eval", script=st.get("script", ""))
         elif a == "assert":
-            out.append(f"# assert {sel} {st.get('text', '')!r} (in workname1 nicht verfügbar)")
+            out.append(f"# assert {sel} {st.get('text', '')!r} (not available in workname1)")
             out.append("")
     return "\n".join(out)
 

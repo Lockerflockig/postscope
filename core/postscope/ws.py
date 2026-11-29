@@ -32,7 +32,7 @@ def _label_of(data: object) -> str:
 def classify(content: bytes, is_text: bool) -> tuple[str, str]:
     """Content type to store + short label used in the endpoint name."""
     if not is_text:
-        return "application/octet-stream", "binär"
+        return "application/octet-stream", "binary"
     text = content.decode("utf-8", "replace").strip()
     prefix, payload = strip_socketio(text)
     if payload[:1] in ("{", "["):

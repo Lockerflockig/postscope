@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../i18n";
 import { computed, ref } from "vue";
 import { state } from "../state";
 import { detectImage, detectTimestamp } from "../util/detect";
@@ -33,15 +34,15 @@ function onLoad(e: Event) {
       <span class="img-wrap">
         <img class="thumb" :src="img.src" @load="onLoad" @click.stop="state.lightbox = img.src" />
         <span class="badge img">{{ img.mime.replace("image/", "").toUpperCase() }} {{ dims }} · {{ fmtBytes(img.bytes) }}</span>
-        <span v-if="!expanded" class="link" @click.stop="expanded = true">base64 zeigen</span>
-        <span v-else class="link" @click.stop="expanded = false">ausblenden</span>
+        <span v-if="!expanded" class="link" @click.stop="expanded = true">{{ t("show base64") }}</span>
+        <span v-else class="link" @click.stop="expanded = false">{{ t("hide") }}</span>
       </span>
       <span v-if="expanded" class="v-string wrap">"{{ v }}"</span>
     </template>
     <template v-else>
       <span :class="'v-' + type">{{ type === "string" ? `"${display}"` : display }}</span>
       <span v-if="long" class="link" @click.stop="expanded = !expanded">
-        {{ expanded ? "weniger" : `… +${(v as string).length - LIMIT} Zeichen` }}
+        {{ expanded ? t("less") : t("… +{n} characters", { n: (v as string).length - LIMIT }) }}
       </span>
       <span v-if="ts" class="badge ts" :title="new Date(ts.ms).toISOString() + ' (UTC) · ' + fmtRelative(ts.ms)">
         🕑 {{ fmtDateTime(ts.ms) }} <span class="dim">{{ ts.unit }}</span>

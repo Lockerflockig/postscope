@@ -1,18 +1,20 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { api } from "../api";
+import { t } from "../i18n";
 import { askConfirm, run, state } from "../state";
 import type { Rule, RuleAction } from "../types";
 
+// labels/hints are English source texts, translated in the template via t()
 const ACTIONS: { value: RuleAction; label: string; hint: string }[] = [
-  { value: "intercept", label: "Anhalten", hint: "Request oder Response anhalten, im Fenster „Angehalten“ bearbeiten, dann freigeben oder verwerfen. Timeout: Einstellungen → Intercept-Timeout." },
-  { value: "block", label: "Blockieren", hint: "Verbindung trennen, der Browser sieht einen Netzwerkfehler. Der Server bekommt den Request nicht." },
-  { value: "respond", label: "Eigene Antwort", hint: "Antwort direkt aus PostScope, der Server bekommt den Request nicht." },
-  { value: "delay", label: "Verzögern", hint: "Request vor dem Weiterleiten oder Response vor dem Ausliefern anhalten." },
-  { value: "bandwidth", label: "Bandbreite", hint: "Langsame Leitung simulieren: Body wird Größe ÷ Rate zurückgehalten und dann am Stück geliefert. Für echtes, progressives Laden: „Netz: …“ oben (Chromium)." },
-  { value: "fail", label: "Ausfallrate", hint: "Ein Teil der Requests schlägt fehl (zufällig)." },
-  { value: "drop_response", label: "Antwort verwerfen", hint: "Der Server bekommt und verarbeitet den Request, seine Antwort kommt aber nie beim Browser an (z. B. POST ohne OK). Sofort trennen oder bis zum Timeout hängen lassen." },
-  { value: "truncate", label: "Response kürzen", hint: "Body der Response wird abgeschnitten (Content-Length passt zur gekürzten Länge)." },
+  { value: "intercept", label: "Hold", hint: "Hold the request or response, edit it in the \"Held\" window, then release or drop it. Timeout: Settings → Intercept timeout." },
+  { value: "block", label: "Block", hint: "Cut the connection, the browser sees a network error. The server doesn't get the request." },
+  { value: "respond", label: "Own response", hint: "Answer directly from PostScope, the server doesn't get the request." },
+  { value: "delay", label: "Delay", hint: "Hold the request before forwarding it or the response before delivering it." },
+  { value: "bandwidth", label: "Bandwidth", hint: "Simulate a slow line: the body is held back for size ÷ rate and then delivered in one piece. For real progressive loading: \"Network: …\" at the top (Chromium)." },
+  { value: "fail", label: "Failure rate", hint: "Some of the requests fail (randomly)." },
+  { value: "drop_response", label: "Drop response", hint: "The server gets and processes the request, but its response never reaches the browser (e.g. a POST without OK). Disconnect immediately or hang until a timeout." },
+  { value: "truncate", label: "Truncate response", hint: "The response body is cut off (Content-Length matches the shortened length)." },
 ];
 const DEFAULTS: Record<RuleAction, Record<string, string | number>> = {
   intercept: {},
@@ -21,7 +23,7 @@ const DEFAULTS: Record<RuleAction, Record<string, string | number>> = {
   delay: { ms: 1000, jitter_ms: 0 },
   bandwidth: { kbs: 50 },
   fail: { percent: 50, mode: "kill", status: 503 },
-  drop_response: { percent: 100, mode: "kill", hang_s: 120 },
+  drop_response: { percent: 100, mode: "kill", hang_s: 120, outage_s: 0 },
   truncate: { mode: "percent", value: 50 },
 };
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
@@ -30,7 +32,7 @@ const editing = ref<Rule | null>(null);
 const actionInfo = computed(() => ACTIONS.find((a) => a.value === editing.value?.action));
 
 function newRule() {
-  editing.value = { name: "", enabled: true, methods: [], pattern: "", phase: "request", action: "block", params: {} };
+  editing.value = { name: "", enabled: true, methods: [], pattern: "", phase: "request", action: "block", params: {}, max_hits: 0 };
 }
 
 function edit(r: Rule) {
@@ -69,7 +71,7 @@ async function toggle(r: Rule) {
 }
 
 async function remove(r: Rule) {
-  if (!(await askConfirm(`Regel „${r.name}“ löschen?`))) return;
+  if (!(await askConfirm(t("Delete rule \"{name}\"?", { name: r.name })))) return;
   const res = await run(() => api.del<{ rules: Rule[] }>(`/api/rules/${r.id}`));
   if (res) state.rules = res.rules;
 }
@@ -85,68 +87,75 @@ async function move(i: number, d: number) {
 
 function summary(r: Rule): string {
   const p = r.params;
+  const part = r.phase === "response" ? "Response" : "Request";
   const what: Record<RuleAction, string> = {
-    intercept: `${r.phase === "response" ? "Response" : "Request"} anhalten`,
-    block: "Verbindung trennen",
-    respond: `Antwort ${p.status}`,
-    delay: `${r.phase === "response" ? "Response" : "Request"} +${p.ms} ms${Number(p.jitter_ms) ? ` (+0–${p.jitter_ms})` : ""}`,
+    intercept: t("hold {part}", { part }),
+    block: t("cut connection"),
+    respond: t("response {status}", { status: p.status }),
+    delay: `${part} +${p.ms} ms${Number(p.jitter_ms) ? ` (+0–${p.jitter_ms})` : ""}`,
     bandwidth: `${r.phase === "response" ? "Download" : "Upload"} ${p.kbs} KB/s`,
-    fail: `${p.percent} % ${p.mode === "status" ? "Status " + p.status : "trennen"}`,
-    drop_response: `${Number(p.percent) < 100 ? p.percent + " % " : ""}Antwort ${p.mode === "hang" ? `hängt ${p.hang_s} s` : "verworfen"}`,
-    truncate: p.mode === "percent" ? `auf ${p.value} %` : `nach ${p.value} B`,
+    fail: `${p.percent} % ${p.mode === "status" ? "Status " + p.status : t("disconnect")}`,
+    drop_response:
+      (Number(p.percent) < 100 ? `${p.percent} % ` : "") +
+      (p.mode === "hang" ? t("response hangs {s} s", { s: p.hang_s }) : t("response dropped")) +
+      (Number(p.outage_s) ? " + " + t("outage {s} s", { s: p.outage_s }) : ""),
+    truncate: p.mode === "percent" ? t("to {v} %", { v: p.value }) : t("after {v} B", { v: p.value }),
   };
-  const methods = r.methods.length ? r.methods.join(",") : "alle";
-  return `${what[r.action]} · ${methods} · ${r.pattern || "alle URLs"}`;
+  const methods = r.methods.length ? r.methods.join(",") : t("all");
+  const hits = r.max_hits
+    ? " · " + t("{hits}/{max} triggered", { hits: r.hits ?? 0, max: r.max_hits }) + (r.enabled ? "" : " (" + t("off") + ")")
+    : r.hits
+      ? " · " + t("{hits}× triggered", { hits: r.hits })
+      : "";
+  return `${what[r.action]} · ${methods} · ${r.pattern || t("all URLs")}${hits}`;
 }
 </script>
 
 <template>
   <div class="modal-bg" @click.self="state.showRules = false">
     <div class="modal wide">
-      <h2>Regeln</h2>
+      <h2>{{ t("Rules") }}</h2>
       <p class="dim small-info">
-        Regeln gelten für allen Verkehr des Testbrowsers, unabhängig vom Mitschnitt-Filter, und werden von oben nach unten
-        angewendet. Mitgeschnittene Requests zeigen in der Liste ⚑, wenn eine Regel gegriffen hat. WebSocket-Nachrichten
-        sind noch nicht betroffen.
+        {{ t("Rules apply to all traffic of the test browser, independent of the capture filter, and are applied from top to bottom. Captured requests show ⚑ in the list when a rule applied. WebSocket messages are not affected yet.") }}
       </p>
 
       <div class="rules">
         <div v-for="(r, i) in state.rules" :key="r.id" class="rule" :class="{ off: !r.enabled }">
-          <input type="checkbox" :checked="r.enabled" title="an/aus" @change="toggle(r)" />
+          <input type="checkbox" :checked="r.enabled" :title="t('on/off')" @change="toggle(r)" />
           <div class="rule-main" @click="edit(r)">
             <div class="rule-name">{{ r.name }}</div>
             <div class="dim mono small-info">{{ summary(r) }}</div>
           </div>
-          <button class="small" title="nach oben" :disabled="i === 0" @click="move(i, -1)">↑</button>
-          <button class="small" title="nach unten" :disabled="i === state.rules.length - 1" @click="move(i, 1)">↓</button>
-          <button class="small" title="bearbeiten" @click="edit(r)">✎</button>
-          <button class="small" title="löschen" @click="remove(r)">🗑</button>
+          <button class="small" :title="t('up')" :disabled="i === 0" @click="move(i, -1)">↑</button>
+          <button class="small" :title="t('down')" :disabled="i === state.rules.length - 1" @click="move(i, 1)">↓</button>
+          <button class="small" :title="t('edit')" @click="edit(r)">✎</button>
+          <button class="small" :title="t('delete')" @click="remove(r)">🗑</button>
         </div>
-        <div v-if="!state.rules.length" class="empty">Noch keine Regeln.</div>
+        <div v-if="!state.rules.length" class="empty">{{ t("No rules yet.") }}</div>
       </div>
-      <button v-if="!editing" @click="newRule">＋ Neue Regel</button>
+      <button v-if="!editing" @click="newRule">＋ {{ t("New rule") }}</button>
 
       <fieldset v-if="editing">
-        <legend>{{ editing.id ? "Regel bearbeiten" : "Neue Regel" }}</legend>
+        <legend>{{ editing.id ? t("Edit rule") : t("New rule") }}</legend>
         <div class="field">
-          <span>Name</span>
-          <input v-model="editing.name" placeholder="z. B. Login langsam" />
+          <span>{{ t("Name") }}</span>
+          <input v-model="editing.name" :placeholder="t('e.g. slow login')" />
         </div>
         <div class="field">
-          <span>Aktion</span>
+          <span>{{ t("Action") }}</span>
           <div class="chips">
             <label v-for="a in ACTIONS" :key="a.value" class="chip" :class="{ on: editing.action === a.value }">
-              <input type="radio" :checked="editing.action === a.value" @change="setAction(a.value)" />{{ a.label }}
+              <input type="radio" :checked="editing.action === a.value" @change="setAction(a.value)" />{{ t(a.label) }}
             </label>
           </div>
-          <small>{{ actionInfo?.hint }}</small>
+          <small>{{ actionInfo ? t(actionInfo.hint) : "" }}</small>
         </div>
         <div class="field">
-          <span>URL-Muster</span>
-          <input v-model="editing.pattern" placeholder="leer = alle · /api/login · *.example.com/api/* · re:^https://…" />
+          <span>{{ t("URL pattern") }}</span>
+          <input v-model="editing.pattern" :placeholder="t('empty = all · /api/login · *.example.com/api/* · re:^https://…')" />
         </div>
         <div class="field">
-          <span>Methoden (keine = alle)</span>
+          <span>{{ t("Methods (none = all)") }}</span>
           <div class="chips">
             <label v-for="m in METHODS" :key="m" class="chip" :class="{ on: editing.methods.includes(m) }">
               <input type="checkbox" :checked="editing.methods.includes(m)" @change="toggleMethod(m)" />{{ m }}
@@ -156,46 +165,46 @@ function summary(r: Rule): string {
 
         <template v-if="editing.action === 'intercept'">
           <div class="field inline">
-            <span>Was anhalten</span>
+            <span>{{ t("What to hold") }}</span>
             <select v-model="editing.phase">
-              <option value="request">Request (bevor er zum Server geht)</option>
-              <option value="response">Response (bevor sie zum Browser geht)</option>
+              <option value="request">{{ t("Request (before it goes to the server)") }}</option>
+              <option value="response">{{ t("Response (before it goes to the browser)") }}</option>
             </select>
           </div>
         </template>
         <template v-else-if="editing.action === 'respond'">
           <div class="field inline"><span>Status</span><input v-model.number="editing.params.status" type="number" min="100" max="599" /></div>
-          <div class="field"><span>Header (eine Zeile pro Header)</span><textarea v-model="editing.params.headers" rows="2" /></div>
+          <div class="field"><span>{{ t("Headers (one per line)") }}</span><textarea v-model="editing.params.headers" rows="2" /></div>
           <div class="field"><span>Body</span><textarea v-model="editing.params.body" rows="5" /></div>
         </template>
         <template v-else-if="editing.action === 'delay'">
           <div class="field inline">
-            <span>Was verzögern</span>
+            <span>{{ t("What to delay") }}</span>
             <select v-model="editing.phase">
-              <option value="request">Request (vor dem Weiterleiten)</option>
-              <option value="response">Response (vor dem Ausliefern)</option>
+              <option value="request">{{ t("Request (before forwarding)") }}</option>
+              <option value="response">{{ t("Response (before delivering)") }}</option>
             </select>
           </div>
-          <div class="field inline"><span>Verzögerung (ms)</span><input v-model.number="editing.params.ms" type="number" min="0" /></div>
-          <div class="field inline"><span>+ zufällig bis (ms)</span><input v-model.number="editing.params.jitter_ms" type="number" min="0" /></div>
+          <div class="field inline"><span>{{ t("Delay (ms)") }}</span><input v-model.number="editing.params.ms" type="number" min="0" /></div>
+          <div class="field inline"><span>{{ t("+ random up to (ms)") }}</span><input v-model.number="editing.params.jitter_ms" type="number" min="0" /></div>
         </template>
         <template v-else-if="editing.action === 'bandwidth'">
           <div class="field inline">
-            <span>Richtung</span>
+            <span>{{ t("Direction") }}</span>
             <select v-model="editing.phase">
               <option value="response">Download (Response)</option>
               <option value="request">Upload (Request)</option>
             </select>
           </div>
-          <div class="field inline"><span>Rate (KB/s)</span><input v-model.number="editing.params.kbs" type="number" min="1" /></div>
+          <div class="field inline"><span>{{ t("Rate (KB/s)") }}</span><input v-model.number="editing.params.kbs" type="number" min="1" /></div>
         </template>
         <template v-else-if="editing.action === 'fail'">
-          <div class="field inline"><span>Anteil (%)</span><input v-model.number="editing.params.percent" type="number" min="0" max="100" /></div>
+          <div class="field inline"><span>{{ t("Share (%)") }}</span><input v-model.number="editing.params.percent" type="number" min="0" max="100" /></div>
           <div class="field inline">
-            <span>Art</span>
+            <span>{{ t("Type") }}</span>
             <select v-model="editing.params.mode">
-              <option value="kill">Verbindung trennen</option>
-              <option value="status">HTTP-Status</option>
+              <option value="kill">{{ t("Cut connection") }}</option>
+              <option value="status">{{ t("HTTP status") }}</option>
             </select>
           </div>
           <div v-if="editing.params.mode === 'status'" class="field inline">
@@ -203,37 +212,47 @@ function summary(r: Rule): string {
           </div>
         </template>
         <template v-else-if="editing.action === 'drop_response'">
-          <div class="field inline"><span>Anteil (%)</span><input v-model.number="editing.params.percent" type="number" min="0" max="100" /></div>
+          <div class="field inline"><span>{{ t("Share (%)") }}</span><input v-model.number="editing.params.percent" type="number" min="0" max="100" /></div>
           <div class="field inline">
-            <span>Art</span>
+            <span>{{ t("Type") }}</span>
             <select v-model="editing.params.mode">
-              <option value="kill">sofort trennen (Verbindungsfehler)</option>
-              <option value="hang">hängen lassen (keine Antwort, Timeout)</option>
+              <option value="kill">{{ t("disconnect immediately (connection error)") }}</option>
+              <option value="hang">{{ t("hang (no response, timeout)") }}</option>
             </select>
           </div>
           <div v-if="editing.params.mode === 'hang'" class="field inline">
-            <span>Danach trennen nach (s)</span><input v-model.number="editing.params.hang_s" type="number" min="1" />
+            <span>{{ t("Then disconnect after (s)") }}</span><input v-model.number="editing.params.hang_s" type="number" min="1" />
           </div>
+          <div class="field inline">
+            <span>{{ t("Outage at the same time (s)") }}</span><input v-model.number="editing.params.outage_s" type="number" min="0" />
+          </div>
+          <small>{{ t("0 = only this response. Otherwise the \"network\" to the host fails for that long: open WebSockets are cut, new connections fail. That makes the app show its network warning like on a real drop.") }}</small>
         </template>
         <template v-else-if="editing.action === 'truncate'">
           <div class="field inline">
-            <span>Kürzen</span>
+            <span>{{ t("Truncate") }}</span>
             <select v-model="editing.params.mode">
-              <option value="percent">auf Prozent der Länge</option>
-              <option value="bytes">nach Bytes</option>
+              <option value="percent">{{ t("to a percentage of the length") }}</option>
+              <option value="bytes">{{ t("after bytes") }}</option>
             </select>
             <input v-model.number="editing.params.value" type="number" min="0" />
           </div>
         </template>
 
+        <div class="field inline">
+          <span>{{ t("Trigger only N times") }}</span>
+          <input v-model.number="editing.max_hits" type="number" min="0" />
+        </div>
+        <small>{{ t("0 = always. Otherwise the rule switches itself off after N hits, e.g. 1: only the first request loses its response, the retry goes through. Saving or switching it on resets the counter.") }}</small>
+
         <div class="modal-actions">
-          <button @click="editing = null">Abbrechen</button>
-          <button class="primary" @click="save">Speichern</button>
+          <button @click="editing = null">{{ t("Cancel") }}</button>
+          <button class="primary" @click="save">{{ t("Save") }}</button>
         </div>
       </fieldset>
 
       <div class="modal-actions">
-        <button @click="state.showRules = false">Schließen</button>
+        <button @click="state.showRules = false">{{ t("Close") }}</button>
       </div>
     </div>
   </div>

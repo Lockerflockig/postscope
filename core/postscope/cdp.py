@@ -1,6 +1,8 @@
 """Minimal Chrome DevTools Protocol client: commands with replies + event callbacks."""
 from __future__ import annotations
 
+from .i18n import tr
+
 import asyncio
 import contextlib
 import itertools
@@ -27,14 +29,14 @@ def first_page(port: int) -> dict:
     try:
         targets = list_targets(port)
     except Exception as e:  # noqa: BLE001
-        raise CdpError(
-            f"Kein Chromium mit DevTools-Port {port} erreichbar. Testbrowser über PostScope starten "
-            "(Chromium/Chrome/Edge, Einstellungen → Browser)."
-        ) from e
+        raise CdpError(tr(
+            "No Chromium with DevTools port {port} reachable. Start the test browser via PostScope "
+            "(Chromium/Chrome/Edge, Settings → Browser).", port=port
+        )) from e
     pages = [t for t in targets if t.get("type") == "page" and t.get("webSocketDebuggerUrl")
              and not t.get("url", "").startswith("devtools://")]
     if not pages:
-        raise CdpError("Im Testbrowser ist kein Tab offen.")
+        raise CdpError(tr("No tab is open in the test browser."))
     return pages[0]
 
 
@@ -77,11 +79,11 @@ class CdpSession:
             self.closed.set()
             for fut in self._waiting.values():
                 if not fut.done():
-                    fut.set_exception(CdpError("DevTools-Verbindung geschlossen (Tab oder Browser zu?)"))
+                    fut.set_exception(CdpError(tr("DevTools connection closed (tab or browser closed?)")))
 
     async def send(self, method: str, params: dict | None = None, timeout: float = 15) -> dict:
         if self.closed.is_set():
-            raise CdpError("DevTools-Verbindung geschlossen (Tab oder Browser zu?)")
+            raise CdpError(tr("DevTools connection closed (tab or browser closed?)"))
         mid = next(self._ids)
         fut = asyncio.get_running_loop().create_future()
         self._waiting[mid] = fut
@@ -90,7 +92,7 @@ class CdpSession:
             reply = await asyncio.wait_for(fut, timeout)
         except asyncio.TimeoutError as e:
             self._waiting.pop(mid, None)
-            raise CdpError(f"{method}: keine Antwort vom Browser") from e
+            raise CdpError(tr("{method}: no answer from the browser", method=method)) from e
         if "error" in reply:
             raise CdpError(f"{method}: {reply['error'].get('message')}")
         return reply.get("result", {})
