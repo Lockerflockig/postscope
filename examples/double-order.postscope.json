@@ -1,0 +1,57 @@
+{
+  "postscope_scenario": 1,
+  "name": "Double order (response lost)",
+  "note": "Reproduces the double order: the server processes the order POST, but its response never reaches the browser. The app reconnects more than 2 s later (outside the double-request protection) and sends the POST again.\n\nBefore use: change the pattern of the rules from */order* to the real order endpoint (e.g. */api/checkout/submit).\n\nRule 1 (on): drops the response once and simulates a 3 s outage to the host, so the reconnect happens after more than 2 s.\nRule 2 (off, variant): the response hangs for 10 s, then the connection drops (timeout path of the app).\nRule 3 (off, variant): response arrives 2.5 s late (double click / retry while waiting).\nPacket simulation (Linux): weak mobile network with short outages, for the realistic variant without rules.\n\nWatch for: two POSTs to the order endpoint, both answered by the server; the repeat highlight marks the second one.",
+  "created": "2026-11-30T00:00:00",
+  "app_version": "0.1.0",
+  "rules": [
+    {
+      "name": "Order: response lost + 3 s outage",
+      "enabled": true,
+      "methods": ["POST"],
+      "pattern": "*/order*",
+      "phase": "response",
+      "action": "drop_response",
+      "params": { "percent": 100, "mode": "kill", "hang_s": 120, "outage_s": 3 },
+      "max_hits": 1
+    },
+    {
+      "name": "Order: response hangs 10 s",
+      "enabled": false,
+      "methods": ["POST"],
+      "pattern": "*/order*",
+      "phase": "response",
+      "action": "drop_response",
+      "params": { "percent": 100, "mode": "hang", "hang_s": 10, "outage_s": 0 },
+      "max_hits": 1
+    },
+    {
+      "name": "Order: response 2.5 s late",
+      "enabled": false,
+      "methods": ["POST"],
+      "pattern": "*/order*",
+      "phase": "response",
+      "action": "delay",
+      "params": { "ms": 2500, "jitter_ms": 0 },
+      "max_hits": 0
+    }
+  ],
+  "settings": {
+    "capture": { "methods": ["POST"] },
+    "repeat": { "highlight": true, "ignore_timestamps": true }
+  },
+  "netsim": {
+    "latency_ms": 150,
+    "jitter_ms": 80,
+    "loss_pct": 2,
+    "burst": false,
+    "burst_len": 3,
+    "dup_pct": 0,
+    "reorder_pct": 0,
+    "rate_kbit": 1500,
+    "outage_every_min_s": 30,
+    "outage_every_max_s": 90,
+    "outage_min_s": 3,
+    "outage_max_s": 6
+  }
+}

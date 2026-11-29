@@ -4,7 +4,7 @@ import os
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 datas, binaries, hiddenimports = [], [], []
-for pkg in ("mitmproxy", "mitmproxy_rs"):
+for pkg in ("mitmproxy", "mitmproxy_rs", "tzdata"):
     d, b, h = collect_all(pkg)
     datas += d; binaries += b; hiddenimports += h
 hiddenimports += collect_submodules("uvicorn")

@@ -242,7 +242,7 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
         if fmt == "har":
             return Response(content=har.dumps(har.export_har(store, ids, mask)), media_type="application/json")
         content, media, ext = export(store, VERSION, ids, fmt, payload.get("title", ""), payload.get("comment", ""),
-                                     payload.get("fields"), mask)
+                                     payload.get("fields"), mask, cfg["ui"])
         return Response(content=content, media_type=media, headers={"X-Export-Ext": ext})
 
     @app.get("/api/flows/{fid}/history")

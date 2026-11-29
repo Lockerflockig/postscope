@@ -15,6 +15,7 @@ The UI is in English; German can be switched on under Settings → Display → L
 - Diff against the previous request of the same endpoint (with Δt), against older sessions, or against a fixed **baseline**
 - Repeated requests are highlighted (same content as the previous one; fields like `t`/`ts` and timestamps can be ignored)
 - Sessions are stored in SQLite; HAR import (e.g. from browser DevTools) and HAR export
+- Time zone (local, UTC or any IANA zone), date format and milliseconds are configurable, also for report exports
 - Search with text, glob (`*/find/*/userdata`) or `re:` regular expressions
 - Right-click menus: copy value, JSON path, URL, headers, bodies, or the request **as curl**
 - Keyboard shortcuts (press `?` or the ⌨ button for the list); the request list stays fast with tens of thousands of entries
@@ -23,7 +24,7 @@ The UI is in English; German can be switched on under Settings → Display → L
 - **Rules**: hold (intercept and edit), block, own response, delay, bandwidth limit, failure rate, drop the response (the server still processes the request), truncate; with "trigger only N times" and per-host outage windows
 - **Browser throttling** (Chromium via DevTools): Fast 3G, Slow 3G, offline, custom
 - **Packet simulation** (Linux, `tc netem`, needs root once via a password prompt): latency, jitter, loss (also in bursts), duplicates, reordering, bandwidth and random outages, applied only to the test browser
-- **Scenarios** (⇅ Scenario): export/import rules, portable settings, the packet-simulation profile, the throttling preset and test scripts as one `.postscope.json` file
+- **Scenarios** (⇅ Scenario): export/import rules, portable settings, the packet-simulation profile, the throttling preset and test scripts as one `.postscope.json` file. Example: [`examples/double-order.postscope.json`](examples/double-order.postscope.json) (order POST processed, response lost, reconnect after an outage)
 
 **Test automation** (for testing your own applications only, with permission)
 - Record and replay browser actions via DevTools; export as Selenium (Python), TOML or JSON

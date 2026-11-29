@@ -302,3 +302,4 @@ button.rec.on { background: var(--err); color: #fff; }
 .sc-mode { margin-left: 22px; }
 .sc-note { white-space: pre-wrap; margin: 4px 0; }
 .sc-result { margin-top: 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; }
+input.invalid { border-color: var(--err); }

@@ -2,6 +2,7 @@ import { computed, reactive } from "vue";
 import { api, connectWs } from "./api";
 import { i18n, setLang } from "./i18n";
 import { isInterceptPopout, popoutAlive } from "./util/popout";
+import { timeOpts } from "./util/format";
 import type { AutomationStatus, FlowSummary, Intercept, NetSimStatus, Rule, Session, Settings, Status, TestScript, ThrottleStatus } from "./types";
 
 interface Toast {
@@ -76,6 +77,7 @@ export async function loadSettings(): Promise<void> {
 function applySettings(s: Settings): void {
   state.settings = s;
   if (s.ui?.language && s.ui.language !== i18n.lang) setLang(s.ui.language);
+  Object.assign(timeOpts, { zone: s.ui?.time_zone || "local", format: s.ui?.date_format || "iso", ms: s.ui?.show_ms ?? true });
 }
 
 function setIntercepts(items: Intercept[]): void {

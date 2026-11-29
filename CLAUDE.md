@@ -49,6 +49,7 @@ Vue-UI (src/)                       spricht nur HTTP/WS mit dem Kern
 | `core/postscope/netsim/` | Paket-Simulation Linux: `profile.py` (Vorlagen, Begrenzung), `linux.py` (tc/nft/iptables-Befehle, Fallbacks), `helper.py` (Root-Helfer, Ausfälle, Aufräumen), `manager.py` (Kern: pkexec-Start, JSON-Zeilen über 127.0.0.1 + Token). `POSTSCOPE_NETSIM_DRYRUN=1` = ohne Root, Befehle nur ausgeben |
 | `core/postscope/har.py` | HAR 1.2: `import_har()` in neue Session (aktive Session bleibt), `export_har()` (Maskierung, WS-Nachrichten am 101-Handshake) |
 | `core/postscope/scenario.py` | Szenario-Dateien (`postscope_scenario: 1`): `build()`, `parse()` (prüft jede Regel einzeln, filtert Einstellungen auf `PORTABLE`), `summary()` für die Vorschau. Import-Logik in `api.py` (`/api/scenario/*`), Paket-Sim-Profil landet als `netsim.draft` |
+| `core/postscope/timefmt.py` | Datum/Zeit für Berichte nach `ui.time_zone`/`date_format`/`show_ms` (UI-Gegenstück: `timeOpts` in `src/util/format.ts`, reaktiv, gesetzt in `applySettings`) |
 | `core/postscope/bodies.py` | Body → `{kind: json|form|multipart|text|image|binary|empty|not_stored|pending, ...}` |
 | `core/postscope/browser.py` | Browser-Erkennung pro OS, Start mit Testprofil (Snap: Profil in `~/snap/<name>/common/`), SPKI-Hash, Firefox user.js + certutil |
 | `core/postscope/api.py` | REST + WS, Hub für Broadcasts |

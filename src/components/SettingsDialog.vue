@@ -1,14 +1,21 @@
 <script setup lang="ts">
-import { reactive, ref } from "vue";
+import { computed, reactive, ref } from "vue";
 import { api } from "../api";
 import { setLang, t } from "../i18n";
 import { run, state, toast } from "../state";
 import type { Settings } from "../types";
+import { fmtDateTime, isValidZone, zoneNames } from "../util/format";
 
 const s = reactive<Settings>(JSON.parse(JSON.stringify(state.settings)));
 const include = ref(s.capture.include.join("\n"));
 const exclude = ref(s.capture.exclude.join("\n"));
 const maskList = ref(s.ui.mask_list.join(", "));
+// ---------- date/time display ----------
+const zones = zoneNames();
+const zoneOk = computed(() => isValidZone(s.ui.time_zone || "local"));
+const timePreview = computed(() =>
+  fmtDateTime(Date.now(), { zone: s.ui.time_zone || "local", format: s.ui.date_format, ms: s.ui.show_ms }),
+);
 const ignoreKeys = ref(s.repeat.ignore_keys.join(", "));
 const detected = ref<{ chromium: string[]; firefox: string[] } | null>(null);
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
@@ -174,6 +181,22 @@ async function save() {
           <span>{{ t("Expand JSON tree up to level") }}</span>
           <input v-model.number="s.ui.tree_expand_depth" type="number" min="0" max="20" />
         </div>
+        <div class="field inline">
+          <span>{{ t("Time zone") }}</span>
+          <input v-model.trim="s.ui.time_zone" list="ps-zones" :class="{ invalid: !zoneOk }" placeholder="local" />
+          <datalist id="ps-zones"><option v-for="z in zones" :key="z" :value="z" /></datalist>
+        </div>
+        <small v-if="!zoneOk" class="st-err">{{ t("Unknown time zone, local time is used") }}</small>
+        <div class="field inline">
+          <span>{{ t("Date format") }}</span>
+          <select v-model="s.ui.date_format">
+            <option value="iso">ISO (2026-11-30 14:03:22)</option>
+            <option value="eu">{{ t("European") }} (30.11.2026 14:03:22)</option>
+            <option value="us">US (11/30/2026 02:03:22 PM)</option>
+          </select>
+        </div>
+        <label class="check"><input v-model="s.ui.show_ms" type="checkbox" /> {{ t("Show milliseconds") }}</label>
+        <small>{{ t("Example") }}: {{ timePreview }} · {{ t("also used in report exports") }}</small>
       </fieldset>
 
       <fieldset>

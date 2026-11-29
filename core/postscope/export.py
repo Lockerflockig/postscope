@@ -7,9 +7,9 @@ from __future__ import annotations
 
 import html
 import json
-import time
 from typing import Any
 
+from .timefmt import fmt_ts, now_str
 from .bodies import body_view
 from .store import Store
 from .i18n import language, tr
@@ -83,7 +83,7 @@ def _comparable(v: dict) -> Any:
     return f"<{v['kind']}>"
 
 
-def collect(store: Store, flow_ids: list[int], fields: dict, mask: set[str] | None) -> list[dict]:
+def collect(store: Store, flow_ids: list[int], fields: dict, mask: set[str] | None, ui: dict | None = None) -> list[dict]:
     items = []
     for fid in flow_ids:
         f = store.get_flow(fid)
@@ -96,7 +96,7 @@ def collect(store: Store, flow_ids: list[int], fields: dict, mask: set[str] | No
             "url": f"{f['scheme']}://{f['host']}{'' if f['port'] in (80, 443) else ':' + str(f['port'])}{f['path']}"
             + (f"?{f['query']}" if f["query"] else ""),
             "endpoint": f["endpoint"],
-            "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(f["ts"])) + f".{int(f['ts'] % 1 * 1000):03d}",
+            "time": fmt_ts(f["ts"], ui),
             "status": f["status"],
             "reason": f["reason"],
             "error": f["error"],
@@ -273,10 +273,10 @@ RENDERERS = {
 
 
 def export(store: Store, version: str, flow_ids: list[int], fmt: str, title: str, comment: str,
-           fields: dict | None, mask: set[str] | None) -> tuple[bytes, str, str]:
+           fields: dict | None, mask: set[str] | None, ui: dict | None = None) -> tuple[bytes, str, str]:
     """Returns (content, media type, file extension)."""
     render, media, ext = RENDERERS[fmt]
-    items = collect(store, flow_ids, {**DEFAULT_FIELDS, **(fields or {})}, mask)
-    meta = {"created": time.strftime("%Y-%m-%d %H:%M:%S"), "version": version}
+    items = collect(store, flow_ids, {**DEFAULT_FIELDS, **(fields or {})}, mask, ui)
+    meta = {"created": now_str(ui), "version": version}
     return render(title or tr("PostScope report"), comment or "", items, meta).encode("utf-8"), media, ext
 

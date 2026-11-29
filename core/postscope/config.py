@@ -63,6 +63,10 @@ DEFAULTS: dict[str, Any] = {
         "tree_expand_depth": 3,
         # UI + core messages: "en" (default) or "de"
         "language": "en",
+        # date/time display (UI and reports): "local", "UTC" or an IANA zone like "Europe/Berlin"
+        "time_zone": "local",
+        "date_format": "iso",  # iso (2026-11-30 14:03:22) | eu (30.11.2026) | us (11/30/2026 02:03:22 PM)
+        "show_ms": True,
     },
 }
 

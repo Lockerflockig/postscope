@@ -349,6 +349,15 @@ export const de: Record<string, string> = {
   "Apply changes": "Änderungen übernehmen",
   "Start (root)": "Starten (Root)",
 
+  // ---------- date/time ----------
+  "Time zone": "Zeitzone",
+  "Unknown time zone, local time is used": "Unbekannte Zeitzone, es wird die lokale Zeit verwendet",
+  "Date format": "Datumsformat",
+  European: "Europäisch",
+  "Show milliseconds": "Millisekunden anzeigen",
+  Example: "Beispiel",
+  "also used in report exports": "gilt auch für Berichts-Exporte",
+
   // ---------- scenarios ----------
   Scenario: "Szenario",
   "Settings (filters, repeat detection, masking, language …)": "Einstellungen (Filter, Wiederholungs-Erkennung, Maskierung, Sprache …)",

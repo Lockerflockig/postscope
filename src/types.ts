@@ -85,7 +85,15 @@ export interface Settings {
   throttle: { latency_ms: number; down_kbs: number; up_kbs: number };
   intercept_timeout_s: number;
   repeat: { highlight: boolean; ignore_timestamps: boolean; ignore_keys: string[] };
-  ui: { mask_headers: boolean; mask_list: string[]; tree_expand_depth: number; language: "en" | "de" };
+  ui: {
+    mask_headers: boolean;
+    mask_list: string[];
+    tree_expand_depth: number;
+    language: "en" | "de";
+    time_zone: string; // "local", "UTC" or IANA name
+    date_format: "iso" | "eu" | "us";
+    show_ms: boolean;
+  };
 }
 
 export interface Status {

@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { t } from "../i18n";
 import { moveSelection, state, visibleFlows } from "../state";
-import { fmtBytes, fmtDuration, fmtTime, methodClass, statusClass } from "../util/format";
+import { fmtBytes, fmtDateTime, fmtDuration, fmtTime, methodClass, statusClass } from "../util/format";
 import type { FlowSummary } from "../types";
 import { curlForFlow, rawText } from "../util/curl";
 import { copyText, openMenu, type MenuItem } from "../util/menu";
@@ -170,7 +170,7 @@ function onKey(e: KeyboardEvent) {
         :class="{ sel: f.id === state.selectedId, repeat: highlightRepeats && f.repeat }"
         @click="state.selectedId = f.id" @contextmenu="onRowMenu($event, f)">
         <span class="dim" :title="highlightRepeats && f.repeat ? t('Repeat: same content as #{id}', { id: f.prev_id ?? '' }) : undefined">{{ f.id }}</span>
-        <span class="mono">{{ fmtTime(f.ts) }}</span>
+        <span class="mono" :title="fmtDateTime(f.ts * 1000)">{{ fmtTime(f.ts) }}</span>
         <span class="method" :class="methodClass(f.method)">{{ f.method }}</span>
         <span class="path" :title="f.host + f.path + (f.query ? '?' + f.query : '')">
           <template v-if="f.kind === 'ws' && wsLabel(f.endpoint)"><span class="m-WS">{{ wsLabel(f.endpoint) }}</span> <span class="dim">{{ f.path }}</span></template>
