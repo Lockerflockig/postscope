@@ -93,14 +93,16 @@ Debugging- und Analyse-Tool für HTTP-Verkehr eines Test-Browsers: gezielt mitle
 - [ ] `tc netem` optional (Linux, pkexec)
 - [ ] Firefox-Zertifikat unter Windows/macOS automatisch (NSS-certutil mitliefern)
 
-**Test-Automation (Aufnehmen + Abspielen):**
-- [ ] „Test aufnehmen“: Aktionen im Testbrowser aufzeichnen (goto, click, type, press, wait, scroll), Selektoren CSS/XPath
-- [ ] Skript in der UI bearbeiten (Schritte umsortieren, Pausen, löschen), speichern in DB
-- [ ] Abspielen: n Wiederholungen, Pause zwischen Durchläufen (ms), Standard-Pause zwischen Aktionen, Abbruch bei Fehler an/aus
-- [ ] Ergebnis pro Durchlauf/Schritt (ok, Dauer, Fehler) + Verknüpfung zu den mitgeschnittenen Requests (eigene Session pro Lauf oder Markierung)
-- [ ] Steuerung des Testbrowsers über CDP (Chromium); Firefox ggf. später
-- [ ] Browser nur einfach maskiert (kein Automation-Infobalken, `navigator.webdriver` nicht gesetzt). **Keine** Nachahmung menschlichen Verhaltens: reines Test-/Debugging-Werkzeug
-- [ ] Hinweis beim Öffnen der Automation-Einstellungen: „Nur zum Testen. Vorher Erlaubnis des Seitenbetreibers einholen.“
+**Test-Automation (Aufnehmen + Abspielen)** ✅ (`core/postscope/automation/`, Panel „Automation“):
+- [x] Aufnahme im aktiven Tab des Testbrowsers über CDP (Seitenskript `recorder.js` + Binding): goto, click, type (letzter Wert pro Feld, Passwortfelder als `secret`), select, press (Sondertasten + Kombis), scroll; Navigation nach Klick wird nicht als goto aufgenommen
+- [x] Selektoren mit Fallbacks: id (ohne generierte), data-testid/-test/-qa/-cy, name, aria-label, placeholder, title, XPath über Text, CSS-Pfad
+- [x] Schritte in der UI bearbeiten (Aktion, Selektor, Wert, ↑↓, einfügen, löschen), zusätzliche Aktionen: wait, hover, clear, scroll_to, read, read_attr, eval, assert
+- [x] Abspielen über CDP-Input (echte Klicks/Tasten): n Wiederholungen, Pause zwischen Läufen/Schritten, Timeout, Abbruch bei Fehler, eigene Session pro Lauf (danach vorherige Session wieder aktiv)
+- [x] Ergebnisse pro Lauf/Schritt (ok, Dauer, Wert, Fehler + Screenshot), Link zu den Requests des Laufs
+- [x] Export: Selenium (Python, WebDriver-Standard, optional über PostScope-Proxy), workname1-TOML, JSON (wieder importierbar)
+- [x] Keine Erkennungsmerkmale entfernt nötig: CDP im normalen Testbrowser setzt weder Infobalken noch `navigator.webdriver`. Bewusst **nicht** enthalten: Mensch-Imitation (Mausbahnen, Tipprhythmus, Zufallstiming), Fingerprint-Spoofing, CAPTCHA, Umgehung von Bot-Erkennung
+- [x] Hinweis beim ersten Öffnen (Bestätigung) + Banner im Panel: „Nur zum Testen … Erlaubnis des Seitenbetreibers“
+- [ ] Später: Firefox (WebDriver BiDi), Aufnahme in iframes, Variablen/Daten pro Lauf (z. B. Liste von Testnutzern), Vergleich Lauf gegen Lauf als Ansicht
 - Referenz für Aktions-Typen und Ablauf: `workname1` (Rust/thirtyfour, TOML-Aktionsskript: goto, wait, click+count, type, press+mods, clear, hover, scroll, scroll_to, read, read_attr, eval; Ergebnis-CSV pro Aktion; Query-Timeout)
 
 ## Polishing (laufend, nach den Funktionen)

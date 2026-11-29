@@ -146,3 +146,71 @@ export interface ThrottleStatus {
   tabs: number; // controlled browser tabs
   error: string | null;
 }
+
+// ---------- test automation ----------
+export type StepAction =
+  | "goto" | "wait" | "click" | "type" | "select" | "press" | "clear" | "hover"
+  | "scroll" | "scroll_to" | "read" | "read_attr" | "eval" | "assert";
+
+export interface Step {
+  action: StepAction;
+  selectors?: string[]; // CSS or XPath (starts with / or (); tried in order
+  url?: string;
+  ms?: number;
+  count?: number;
+  text?: string;
+  secret?: boolean; // typed into a password field
+  value?: string;
+  key?: string;
+  mods?: string[];
+  y?: number;
+  attr?: string;
+  script?: string;
+  label?: string; // what the user saw (button text, field name)
+}
+
+export interface RunConfig {
+  repeat: number;
+  pause_ms: number;
+  step_delay_ms: number;
+  timeout_ms: number;
+  stop_on_error: boolean;
+  session_per_run: boolean;
+}
+
+export interface TestScript {
+  id: number;
+  name: string;
+  created: number;
+  updated: number;
+  steps: Step[];
+  settings: Partial<RunConfig>;
+}
+
+export interface AutomationStatus {
+  mode: "idle" | "recording" | "running";
+  script_id: number | null;
+  progress: { run: number; runs: number; step: number; steps: number; run_id: number } | null;
+  error: string | null;
+}
+
+export interface StepResult {
+  i: number;
+  action: StepAction;
+  what: string;
+  ok: boolean;
+  ms: number;
+  error?: string;
+  value?: unknown;
+  screenshot?: string | null; // jpeg base64, only on errors
+}
+
+export interface TestRun {
+  id: number;
+  script_id: number;
+  started: number;
+  finished: number | null;
+  status: "running" | "ok" | "error" | "stopped";
+  config: RunConfig;
+  results: { run: number; session_id: number | null; started: number; finished?: number; ok: boolean; steps: StepResult[] }[];
+}

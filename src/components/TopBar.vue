@@ -66,6 +66,19 @@ async function setThrottle(preset: string) {
   }
 }
 
+const AUTOMATION_ACK = "postscope.automationAck";
+async function openAutomation() {
+  if (!localStorage.getItem(AUTOMATION_ACK)) {
+    const ok = await askConfirm(
+      "Test-Automation: nur zum Testen eigener oder freigegebener Seiten. Vorher die Erlaubnis des Seitenbetreibers einholen. " +
+        "Automatisierte Zugriffe können gegen Nutzungsbedingungen verstoßen.",
+    );
+    if (!ok) return;
+    localStorage.setItem(AUTOMATION_ACK, "1");
+  }
+  state.showAutomation = true;
+}
+
 async function launchBrowser() {
   const r = await run(() =>
     api.post<{ kind: string; exe: string; hint?: string; cert_message?: string }>("/api/browser/launch"),
@@ -119,6 +132,8 @@ function fmtSession(id: number, name: string, count: number) {
       </select>
       <button v-if="state.intercepts.length" class="held" title="Angehaltene Requests/Responses bearbeiten" @click="state.showIntercepts = true">⏸ {{ state.intercepts.length }} angehalten</button>
       <button title="Regeln: blockieren, eigene Antwort, verzögern, Ausfälle, kürzen" :class="{ on: activeRules }" @click="state.showRules = true">Regeln{{ activeRules ? ` (${activeRules})` : "" }}</button>
+      <button title="Tests aufnehmen und wiederholt abspielen (Chromium)" :class="{ on: state.automation.mode !== 'idle' }"
+        @click="openAutomation">{{ state.automation.mode === "recording" ? "● Aufnahme" : state.automation.mode === "running" ? "▶ Test läuft" : "Automation" }}</button>
       <button title="Bericht als HTML, Markdown oder JSON exportieren" @click="state.showExport = true">Export</button>
       <button title="Einstellungen" @click="state.showSettings = true">⚙</button>
     </div>

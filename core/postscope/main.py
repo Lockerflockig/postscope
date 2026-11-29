@@ -13,6 +13,7 @@ from mitmproxy.options import Options
 from mitmproxy.tools.dump import DumpMaster
 
 from .api import Hub, create_app
+from .automation import Automation
 from .capture import Capture
 from .config import APP_NAME, VERSION, Config, default_data_dir
 from .intercept import Interceptor
@@ -34,6 +35,8 @@ class Core:
         self.hub = Hub()
         self.interceptor = Interceptor(self.hub.broadcast)
         self.rules = Rules(self.store, self.config, self.interceptor)
+        self.automation = Automation(self.store, lambda: int(self.config["browser"].get("cdp_port") or 0),
+                                     self.hub.broadcast, lambda: self.hub.broadcast({"type": "sessions"}))
         self.throttle = Throttle(lambda: int(self.config["browser"].get("cdp_port") or 0), self.hub.broadcast)
         self.master: DumpMaster | None = None
         self.proxy_running = False

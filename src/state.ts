@@ -1,7 +1,7 @@
 import { computed, reactive } from "vue";
 import { api, connectWs } from "./api";
 import { isInterceptPopout, popoutAlive } from "./util/popout";
-import type { FlowSummary, Intercept, Rule, Session, Settings, Status, ThrottleStatus } from "./types";
+import type { AutomationStatus, FlowSummary, Intercept, Rule, Session, Settings, Status, TestScript, ThrottleStatus } from "./types";
 
 interface Toast {
   id: number;
@@ -32,6 +32,10 @@ export const state = reactive({
   throttle: { preset: "off", conditions: null, tabs: 0, error: null } as ThrottleStatus,
   showIntercepts: false,
   showExport: false,
+  showAutomation: false,
+  automation: { mode: "idle", script_id: null, progress: null, error: null } as AutomationStatus,
+  scripts: [] as TestScript[],
+  runFinished: 0, // bumps when a test run ends -> panel reloads results
   toasts: [] as Toast[],
 });
 
@@ -76,6 +80,12 @@ export async function loadIntercepts(): Promise<void> {
 
 export async function loadThrottle(): Promise<void> {
   state.throttle = await api.get<ThrottleStatus>("/api/throttle");
+}
+
+export async function loadAutomation(): Promise<void> {
+  const r = await api.get<{ status: AutomationStatus; scripts: TestScript[] }>("/api/automation");
+  state.automation = r.status;
+  state.scripts = r.scripts;
 }
 
 export async function loadRules(): Promise<void> {
@@ -125,6 +135,14 @@ export function startLive(): void {
       else if (msg.type === "rules") state.rules = msg.rules;
       else if (msg.type === "intercepts") setIntercepts(msg.intercepts);
       else if (msg.type === "throttle") state.throttle = msg.throttle;
+      else if (msg.type === "automation") {
+        state.automation = msg.automation;
+        if (msg.steps) {
+          const s = state.scripts.find((x) => x.id === msg.automation.script_id);
+          if (s) s.steps = msg.steps;
+        }
+        if (msg.run_finished) state.runFinished++;
+      } else if (msg.type === "automation_scripts") state.scripts = msg.scripts;
     },
     async (open) => {
       const wasClosed = !state.wsOpen;

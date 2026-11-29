@@ -11,6 +11,9 @@ hiddenimports += collect_submodules("uvicorn")
 hiddenimports += ["websockets", "httptools", "h11"]
 hiddenimports += collect_submodules("websockets")  # CDP client (throttle.py)
 
+# page script of the test recorder, read at runtime next to engine.py
+datas.append((os.path.join(SPECPATH, "postscope", "automation", "recorder.js"), os.path.join("postscope", "automation")))
+
 ui_dir = os.path.abspath(os.path.join(SPECPATH, "..", "dist"))
 if os.path.isfile(os.path.join(ui_dir, "index.html")):
     datas.append((ui_dir, "ui"))

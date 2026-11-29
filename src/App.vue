@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { nextTick, onMounted, ref, watch } from "vue";
 import { initApi, waitForCore } from "./api";
 import { isInterceptPopout, startHeartbeat } from "./util/popout";
-import { closeDialog, dialog, loadIntercepts, loadRules, loadThrottle, loadSessions, loadSettings, loadStatus, startLive, state } from "./state";
+import { closeDialog, dialog, loadAutomation, loadIntercepts, loadRules, loadThrottle, loadSessions, loadSettings, loadStatus, startLive, state } from "./state";
 import RulesDialog from "./components/RulesDialog.vue";
 import InterceptPanel from "./components/InterceptPanel.vue";
 import ExportDialog from "./components/ExportDialog.vue";
+import AutomationPanel from "./components/AutomationPanel.vue";
 import TopBar from "./components/TopBar.vue";
 import EndpointList from "./components/EndpointList.vue";
 import FlowList from "./components/FlowList.vue";
@@ -13,6 +14,18 @@ import FlowDetail from "./components/FlowDetail.vue";
 import SettingsDialog from "./components/SettingsDialog.vue";
 
 const coreLog = ref<string[]>([]);
+
+// text dialogs: focus + select the input (autofocus doesn't work for elements added later)
+const dialogInput = ref<HTMLInputElement | null>(null);
+watch(
+  () => dialog.open,
+  async (open) => {
+    if (!open) return;
+    await nextTick();
+    dialogInput.value?.focus();
+    dialogInput.value?.select();
+  },
+);
 
 // ---------- resizable panes (widths of endpoint + flow list, detail takes the rest) ----------
 const WIDTHS_KEY = "postscope.paneWidths";
@@ -81,6 +94,7 @@ onMounted(async () => {
     await loadRules();
     await loadIntercepts();
     await loadThrottle();
+    await loadAutomation();
     if (isInterceptPopout) {
       startHeartbeat();
       document.title = "PostScope – Angehalten";
@@ -124,6 +138,7 @@ onMounted(async () => {
     <SettingsDialog v-if="state.showSettings" />
     <RulesDialog v-if="state.showRules" />
     <ExportDialog v-if="state.showExport" />
+    <AutomationPanel v-if="state.showAutomation" />
     <InterceptPanel v-if="state.showIntercepts && state.intercepts.length" />
     <div v-if="state.lightbox" class="lightbox" @click="state.lightbox = null">
       <img :src="state.lightbox" />
@@ -131,7 +146,7 @@ onMounted(async () => {
     <div v-if="dialog.open" class="modal-bg" @click.self="closeDialog(false)">
       <div class="modal small">
         <p>{{ dialog.text }}</p>
-        <input v-if="dialog.input !== null" v-model="dialog.input" autofocus @keydown.enter="closeDialog(true)" />
+        <input v-if="dialog.input !== null" ref="dialogInput" v-model="dialog.input" @keydown.enter="closeDialog(true)" @keydown.esc="closeDialog(false)" />
         <div class="modal-actions">
           <button @click="closeDialog(false)">Abbrechen</button>
           <button class="primary" @click="closeDialog(true)">OK</button>

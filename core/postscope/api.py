@@ -15,6 +15,8 @@ from fastapi.staticfiles import StaticFiles
 from . import browser
 from .bodies import body_view
 from .config import APP_NAME, VERSION
+from .automation import DEFAULT_RUN, to_json, to_selenium, to_toml
+from .cdp import CdpError
 from .export import RENDERERS, export
 from .rules import DEFAULT_PARAMS, FIXED_PHASE, normalize_rule
 from .throttle import PRESETS, custom_conditions
@@ -303,6 +305,95 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
         else:
             raise HTTPException(400, f"Unbekanntes Profil: {preset}")
         return await core.throttle.set(preset, conditions)
+
+    # ---------- test automation (record + replay via CDP) ----------
+    def _script_or_404(sid: int) -> dict:
+        s = store.get_script(sid)
+        if not s:
+            raise HTTPException(404, "Test nicht gefunden")
+        return s
+
+    async def _scripts_changed() -> dict:
+        scripts = store.list_scripts()
+        await core.hub.broadcast({"type": "automation_scripts", "scripts": scripts})
+        return {"scripts": scripts}
+
+    @app.get("/api/automation")
+    def automation_status() -> dict:
+        return {"status": core.automation.status(), "scripts": store.list_scripts(), "defaults": DEFAULT_RUN}
+
+    @app.post("/api/automation/scripts")
+    async def create_script(payload: dict = Body(...)) -> dict:
+        data = payload.get("import") or {}
+        if data and data.get("postscope_test") != 1:
+            raise HTTPException(400, "Keine PostScope-Testdatei (JSON-Export)")
+        name = (payload.get("name") or data.get("name") or "Neuer Test").strip()
+        sid = store.save_script(name, data.get("steps") or payload.get("steps") or [],
+                                {**DEFAULT_RUN, **(data.get("settings") or payload.get("settings") or {})})
+        return {**await _scripts_changed(), "id": sid}
+
+    @app.put("/api/automation/scripts/{sid}")
+    async def update_script(sid: int, payload: dict = Body(...)) -> dict:
+        s = _script_or_404(sid)
+        store.save_script((payload.get("name") or s["name"]).strip(), payload.get("steps", s["steps"]),
+                          {**s["settings"], **(payload.get("settings") or {})}, sid)
+        return await _scripts_changed()
+
+    @app.delete("/api/automation/scripts/{sid}")
+    async def delete_script(sid: int) -> dict:
+        if core.automation.mode != "idle" and core.automation.script_id == sid:
+            raise HTTPException(409, "Test läuft gerade")
+        store.delete_script(sid)
+        return await _scripts_changed()
+
+    @app.post("/api/automation/scripts/{sid}/record")
+    async def start_recording(sid: int) -> dict:
+        _script_or_404(sid)
+        try:
+            return await core.automation.start_recording(sid)
+        except (RuntimeError, CdpError) as e:
+            raise HTTPException(409, str(e)) from e
+
+    @app.post("/api/automation/record/stop")
+    async def stop_recording() -> dict:
+        r = await core.automation.stop_recording()
+        await _scripts_changed()
+        return r
+
+    @app.post("/api/automation/scripts/{sid}/run")
+    async def start_run(sid: int, payload: dict = Body(default={})) -> dict:
+        s = _script_or_404(sid)
+        cfg = {**DEFAULT_RUN, **s["settings"], **(payload or {})}
+        store.save_script(s["name"], s["steps"], cfg, sid)  # remember the last used settings
+        try:
+            return await core.automation.start_run(sid, cfg)
+        except (RuntimeError, CdpError) as e:
+            raise HTTPException(409, str(e)) from e
+
+    @app.post("/api/automation/stop")
+    async def stop_run() -> dict:
+        return await core.automation.stop_run()
+
+    @app.get("/api/automation/scripts/{sid}/runs")
+    def script_runs(sid: int) -> dict:
+        return {"runs": store.list_runs(sid)}
+
+    @app.get("/api/automation/scripts/{sid}/export")
+    def export_script(sid: int, format: str = "json") -> Response:
+        s = _script_or_404(sid)
+        cfg = {**DEFAULT_RUN, **s["settings"]}
+        if format == "selenium":
+            ca_pem, _ = browser.ca_paths(core.confdir)
+            spki = browser.spki_hash(ca_pem) if ca_pem.exists() else None
+            return Response(to_selenium(s, cfg, cfg_proxy_port(), spki), media_type="text/x-python; charset=utf-8")
+        if format == "toml":
+            return Response(to_toml(s, cfg), media_type="application/toml; charset=utf-8")
+        if format == "json":
+            return Response(to_json(s, cfg), media_type="application/json")
+        raise HTTPException(400, f"Unbekanntes Format: {format}")
+
+    def cfg_proxy_port() -> int:
+        return int(cfg["proxy_port"])
 
     # ---------- browser ----------
     @app.get("/api/browser/detect")

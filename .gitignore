@@ -18,3 +18,7 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 .idea/
+
+# exported reports in the project folder (may contain captured data)
+/*.html
+!/index.html

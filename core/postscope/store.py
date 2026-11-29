@@ -57,6 +57,23 @@ CREATE TABLE IF NOT EXISTS rules (
     action TEXT NOT NULL,
     params TEXT NOT NULL DEFAULT '{}'
 );
+CREATE TABLE IF NOT EXISTS automation_scripts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    created REAL NOT NULL,
+    updated REAL NOT NULL,
+    steps TEXT NOT NULL DEFAULT '[]',
+    settings TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE IF NOT EXISTS automation_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    script_id INTEGER NOT NULL REFERENCES automation_scripts(id) ON DELETE CASCADE,
+    started REAL NOT NULL,
+    finished REAL,
+    config TEXT NOT NULL DEFAULT '{}',
+    results TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'running'
+);
 """
 
 SUMMARY_COLS = (
@@ -95,6 +112,64 @@ class Store:
         if "original" not in cols:
             # JSON {request?: {...}, response?: {...}}: unedited parts of intercepted+edited flows
             self.db.execute("ALTER TABLE flows ADD COLUMN original TEXT")
+
+    # ---------- automation ----------
+    @staticmethod
+    def _script_row(r: sqlite3.Row) -> dict:
+        d = dict(r)
+        d["steps"] = json.loads(d["steps"] or "[]")
+        d["settings"] = json.loads(d["settings"] or "{}")
+        return d
+
+    def list_scripts(self) -> list[dict]:
+        rows = self.db.execute("SELECT * FROM automation_scripts ORDER BY updated DESC").fetchall()
+        return [self._script_row(r) for r in rows]
+
+    def get_script(self, sid: int) -> dict | None:
+        r = self.db.execute("SELECT * FROM automation_scripts WHERE id=?", (sid,)).fetchone()
+        return self._script_row(r) if r else None
+
+    def save_script(self, name: str, steps: list, settings: dict, sid: int | None = None) -> int:
+        now = time.time()
+        if sid is None:
+            cur = self.db.execute(
+                "INSERT INTO automation_scripts(name, created, updated, steps, settings) VALUES(?,?,?,?,?)",
+                (name, now, now, json.dumps(steps), json.dumps(settings)))
+            sid = cur.lastrowid
+        else:
+            cur = self.db.execute("UPDATE automation_scripts SET name=?, updated=?, steps=?, settings=? WHERE id=?",
+                                  (name, now, json.dumps(steps), json.dumps(settings), sid))
+            if cur.rowcount == 0:
+                raise KeyError(sid)
+        self.db.commit()
+        return sid
+
+    def delete_script(self, sid: int) -> None:
+        self.db.execute("DELETE FROM automation_runs WHERE script_id=?", (sid,))
+        self.db.execute("DELETE FROM automation_scripts WHERE id=?", (sid,))
+        self.db.commit()
+
+    def create_run(self, script_id: int, config: dict) -> int:
+        cur = self.db.execute("INSERT INTO automation_runs(script_id, started, config) VALUES(?,?,?)",
+                              (script_id, time.time(), json.dumps(config)))
+        self.db.commit()
+        return cur.lastrowid
+
+    def update_run(self, rid: int, results: list, status: str, finished: bool = False) -> None:
+        self.db.execute("UPDATE automation_runs SET results=?, status=?, finished=? WHERE id=?",
+                        (json.dumps(results), status, time.time() if finished else None, rid))
+        self.db.commit()
+
+    def list_runs(self, script_id: int, limit: int = 20) -> list[dict]:
+        rows = self.db.execute("SELECT * FROM automation_runs WHERE script_id=? ORDER BY started DESC LIMIT ?",
+                               (script_id, limit)).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["config"] = json.loads(d["config"] or "{}")
+            d["results"] = json.loads(d["results"] or "[]")
+            out.append(d)
+        return out
 
     # ---------- rules ----------
     @staticmethod
