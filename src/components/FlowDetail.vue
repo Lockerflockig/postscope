@@ -34,6 +34,15 @@ watch(flow, (f) => {
   comment.value = f?.comment ?? "";
   editingComment.value = false;
 });
+async function toggleBaseline() {
+  const f = flow.value;
+  if (!f) return;
+  const on = f.baseline_id === f.id;
+  if (await run(() => (on ? api.del(`/api/flows/${f.id}/baseline`) : api.put(`/api/flows/${f.id}/baseline`, {})))) {
+    f.baseline_id = on ? null : f.id;
+  }
+}
+
 const commentEl = ref<HTMLTextAreaElement | null>(null);
 async function startComment() {
   editingComment.value = true;
@@ -91,6 +100,8 @@ const url = computed(() => {
           <span>{{ t("Duration") }} {{ fmtDuration(flow.duration_ms) }}</span>
           <span>↑ {{ fmtBytes(flow.req_size) }} ↓ {{ fmtBytes(flow.resp_size) }}</span>
           <span v-if="flow.rules?.length" class="rule-mark">⚑ {{ flow.rules.join(", ") }}</span>
+          <a v-if="flow.baseline_id === flow.id" class="link baseline-mark" :title="t('Remove the baseline mark')" @click="toggleBaseline">★ {{ t("Baseline") }}</a>
+          <a v-else class="link dim" :title="t('Use this request as the fixed comparison reference for its endpoint (Diff tab)')" @click="toggleBaseline">☆ {{ t("Set as baseline") }}</a>
           <span v-if="flow.prev_id">
             {{ t("Δt to previous") }} {{ fmtDuration(flow.dt_prev_ms) }}
             <a class="link" @click="state.selectedId = flow.prev_id">#{{ flow.prev_id }}</a>

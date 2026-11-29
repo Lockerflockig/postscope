@@ -6,7 +6,7 @@ import { run, state, toast, visibleFlows } from "../state";
 import { saveBytes } from "../util/save";
 
 type Scope = "visible" | "session" | "selected";
-type Format = "html" | "md" | "json";
+type Format = "html" | "md" | "json" | "har";
 
 const session = computed(() => state.sessions.find((s) => s.id === state.viewSessionId));
 const filtered = computed(() => visibleFlows.value.length !== state.flows.length);
@@ -39,6 +39,7 @@ const FORMATS: { value: Format; label: string; hint: string }[] = [
   { value: "html", label: "HTML", hint: "One file, images embedded, ready to print. PDF: open in a browser → Print → Save as PDF." },
   { value: "md", label: "Markdown", hint: "For tickets and wikis. Bodies as code blocks, headers as tables." },
   { value: "json", label: "JSON", hint: "Structured, for further processing." },
+  { value: "har", label: "HAR", hint: "HAR 1.2 for browser DevTools and other tools (raw requests and responses, no report text)." },
 ];
 
 const ids = computed<number[]>(() => {
@@ -67,7 +68,7 @@ async function doExport() {
       fields,
       mask: mask.value,
     });
-    const mime = { html: "text/html", md: "text/markdown", json: "application/json" }[format.value];
+    const mime = { html: "text/html", md: "text/markdown", json: "application/json", har: "application/json" }[format.value];
     const saved = await saveBytes(bytes, fileName(), mime);
     toast(saved ? t("Export saved: {path}", { path: saved }) : t("Export created ({n} requests)", { n: ids.value.length }));
     if (saved || !("__TAURI_INTERNALS__" in window)) state.showExport = false;

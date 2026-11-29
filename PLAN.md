@@ -97,9 +97,9 @@ Debugging- und Analyse-Tool für HTTP-Verkehr eines Test-Browsers: gezielt mitle
 
 - [ ] Regeln für WebSocket-Nachrichten (Anhalten/Bearbeiten, Blockieren, Verzögern; Match auf Socket-URL, Richtung, Nachrichtenart)
 
-- [ ] HAR-Import (nachträgliche Analyse ohne Proxy) und HAR-Export
-- [ ] Baseline: Request fest als Vergleichsreferenz markieren
-- [ ] `tc netem` optional (Linux, pkexec)
+- [x] HAR-Import (⤓ HAR oben → neue Session; Chrome-`_webSocketMessages` werden WS-Nachrichten, HTTP/2-Pseudo-Header entfernt) und HAR-Export (Format im Export-Dialog, Maskierung, WS-Nachrichten am Handshake)
+- [x] Baseline: Request pro Endpunkt als feste Vergleichsreferenz (☆/★ im Detail, ★ in der Liste, Diff vergleicht standardmäßig damit; Tabelle `baselines`)
+- [x] `tc netem` (Linux, pkexec) → siehe Paket-Simulation
 - [ ] Firefox-Zertifikat unter Windows/macOS automatisch (NSS-certutil mitliefern)
 
 **Test-Automation (Aufnehmen + Abspielen)** ✅ (`core/postscope/automation/`, Panel „Automation“):

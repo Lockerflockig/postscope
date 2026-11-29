@@ -19,6 +19,8 @@ const other = ref<FlowDetail | null>(null);
 
 // otherId === ORIGINAL: compare with the unedited version (flow edited while intercepted)
 const ORIGINAL = -1;
+// baseline of this endpoint (if set and not this request itself) is the default reference
+const baselineId = computed(() => (props.flow.baseline_id && props.flow.baseline_id !== props.flow.id ? props.flow.baseline_id : null));
 const orig = computed(() => props.flow.original ?? {});
 const hasOriginal = computed(() => !!(orig.value.request || orig.value.response));
 const originalFlow = computed<FlowDetail>(() => {
@@ -40,7 +42,7 @@ async function loadHistory() {
   history.value = r?.history ?? [];
   // default: the unedited original if there is one, else the previous request of the same
   // endpoint in this session, else the latest older one
-  otherId.value = hasOriginal.value ? ORIGINAL : (props.flow.prev_id ?? history.value[0]?.id ?? null);
+  otherId.value = hasOriginal.value ? ORIGINAL : (baselineId.value ?? props.flow.prev_id ?? history.value[0]?.id ?? null);
   if (hasOriginal.value && !orig.value.request) part.value = "response";
 }
 
@@ -96,6 +98,7 @@ function label(h: HistoryEntry) {
       <label>{{ t("Compare with") }}
         <select v-model="otherId">
           <option v-if="hasOriginal" :value="ORIGINAL">{{ t("Original (before editing while held)") }}</option>
+          <option v-if="baselineId" :value="baselineId">★ {{ t("Baseline #{id}", { id: baselineId }) }}</option>
           <option v-if="!history.length && !hasOriginal" :value="null">– {{ t("no earlier request of this endpoint") }} –</option>
           <option v-for="h in history" :key="h.id" :value="h.id">{{ label(h) }}</option>
         </select>

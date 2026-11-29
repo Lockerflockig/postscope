@@ -91,6 +91,9 @@ DE: dict[str, str] = {
     "No password entered in time": "Kein Passwort rechtzeitig eingegeben",
     "Packet simulation not available: {what}": "Paket-Simulation nicht verfügbar: {what}",
     "Packet simulation could not be set up: {err}": "Paket-Simulation konnte nicht eingerichtet werden: {err}",
+    # ---------- HAR ----------
+    "Not a HAR file (log.entries missing)": "Keine HAR-Datei (log.entries fehlt)",
+    "no response in the HAR file": "keine Antwort in der HAR-Datei",
     # ---------- export report ----------
     "PostScope report": "PostScope-Bericht",
     "masked": "maskiert",

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { api } from "../api";
 import { t } from "../i18n";
 import { askConfirm, askText, loadFlows, loadSessions, run, state, toast, viewSession } from "../state";
@@ -41,6 +41,29 @@ async function clearSession() {
 async function deleteSession() {
   if (!(await askConfirm(t("Delete the whole session?")))) return;
   await run(() => api.del(`/api/sessions/${state.viewSessionId}`));
+}
+
+const harInput = ref<HTMLInputElement | null>(null);
+async function importHar(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  await run(async () => {
+    let har: unknown;
+    try {
+      har = JSON.parse(await file.text());
+    } catch {
+      throw new Error(t("Not a HAR file (log.entries missing)"));
+    }
+    const r = await api.post<{ session_id: number; count: number }>("/api/sessions/import-har", {
+      name: file.name.replace(/\.har$/i, ""),
+      har,
+    });
+    await loadSessions();
+    await viewSession(r.session_id);
+    toast(t("Imported {n} entries into a new session", { n: r.count }));
+  });
 }
 
 async function toggleCapture() {
@@ -113,6 +136,8 @@ const automationLabel = computed(() =>
       <button :title="t('Rename')" @click="renameSession">✎</button>
       <button :title="t('Delete the requests of this session')" @click="clearSession">{{ t("Clear") }}</button>
       <button :title="t('Delete session')" @click="deleteSession">🗑</button>
+      <button :title="t('Import a HAR file (e.g. from browser DevTools) as a new session')" @click="harInput?.click()">⤓ HAR</button>
+      <input ref="harInput" type="file" accept=".har,application/json" hidden @change="importHar" />
     </div>
 
     <input v-model="state.search" class="search" :placeholder="t('Search: path, host, status, #ID, */find/*/userdata, re:…')"

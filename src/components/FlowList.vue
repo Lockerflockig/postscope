@@ -56,7 +56,7 @@ function onKey(e: KeyboardEvent) {
         </span>
         <span v-if="f.kind === 'ws'" class="dim">ws<span v-if="f.comment" class="comment-mark" :title="f.comment">💬</span></span>
         <span v-else :class="statusClass(f.status, f.error)" :title="f.rules?.length ? t('Rules: {list}', { list: f.rules.join(', ') }) : undefined">
-          {{ f.error ? "ERR" : f.status ?? "…" }}<span v-if="f.rules?.length" class="rule-mark">⚑</span><span v-if="f.comment" class="comment-mark" :title="f.comment">💬</span>
+          {{ f.error ? "ERR" : f.status ?? "…" }}<span v-if="f.rules?.length" class="rule-mark">⚑</span><span v-if="f.is_baseline" class="baseline-mark" :title="t('Baseline')">★</span><span v-if="f.comment" class="comment-mark" :title="f.comment">💬</span>
         </span>
         <span class="num">{{ fmtDuration(f.duration_ms) }}</span>
         <span class="num">{{ fmtBytes(f.req_size) }}</span>

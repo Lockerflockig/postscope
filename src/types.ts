@@ -22,6 +22,7 @@ export interface FlowSummary {
   repeat: boolean; // same body/query as the previous request of this endpoint
   rules: string[]; // names (+ detail) of the rules that changed this flow
   comment: string | null; // user note, exported in reports
+  is_baseline: boolean; // fixed comparison reference of its endpoint
   kind: "http" | "ws"; // ws = one WebSocket message (method "WS↑" client→server, "WS↓" server→client)
 }
 
@@ -47,6 +48,7 @@ export interface FlowDetail extends FlowSummary {
   req_truncated: number;
   resp_truncated: number;
   ws_conn: string | null;
+  baseline_id: number | null; // baseline of this flow's endpoint, if one is set
   // unedited parts of a flow that was edited while intercepted
   original: {
     request?: { method: string; url: string; headers: [string, string][]; ctype: string; body: BodyView };

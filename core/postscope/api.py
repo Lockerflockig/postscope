@@ -17,6 +17,7 @@ from .bodies import body_view
 from .config import APP_NAME, VERSION
 from .automation import DEFAULT_RUN, to_json, to_selenium, to_toml
 from .cdp import CdpError
+from . import har
 from .export import RENDERERS, export
 from .rules import DEFAULT_PARAMS, FIXED_PHASE, normalize_rule
 from .throttle import PRESETS, custom_conditions
@@ -203,15 +204,42 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
         await core.hub.broadcast({"type": "flow", "flow": summary})
         return summary
 
+    @app.put("/api/flows/{fid}/baseline")
+    async def set_baseline(fid: int) -> dict:
+        try:
+            store.set_baseline(fid)
+        except KeyError as e:
+            raise HTTPException(404, tr("Flow not found")) from e
+        await core.hub.broadcast({"type": "flows_changed"})
+        return {"ok": True}
+
+    @app.delete("/api/flows/{fid}/baseline")
+    async def clear_baseline(fid: int) -> dict:
+        store.clear_baseline(fid)
+        await core.hub.broadcast({"type": "flows_changed"})
+        return {"ok": True}
+
+    @app.post("/api/sessions/import-har")
+    async def import_har_file(payload: dict = Body(...)) -> dict:
+        name = (payload.get("name") or "").strip() or "HAR"
+        try:
+            sid, n = har.import_har(store, payload.get("har") or {}, name, cfg["repeat"])
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        await core.hub.broadcast({"type": "sessions"})
+        return {"session_id": sid, "count": n}
+
     @app.post("/api/export")
     def export_report(payload: dict = Body(...)) -> Response:
         fmt = payload.get("format", "html")
-        if fmt not in RENDERERS:
+        if fmt not in RENDERERS and fmt != "har":
             raise HTTPException(400, tr("Unknown format: {fmt}", fmt=fmt))
         ids = [int(i) for i in payload.get("flow_ids", [])]
         if not ids:
             raise HTTPException(400, tr("No requests selected"))
         mask = {h.lower() for h in cfg["ui"]["mask_list"]} if payload.get("mask", True) else None
+        if fmt == "har":
+            return Response(content=har.dumps(har.export_har(store, ids, mask)), media_type="application/json")
         content, media, ext = export(store, VERSION, ids, fmt, payload.get("title", ""), payload.get("comment", ""),
                                      payload.get("fields"), mask)
         return Response(content=content, media_type=media, headers={"X-Export-Ext": ext})

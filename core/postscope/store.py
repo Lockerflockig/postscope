@@ -57,6 +57,11 @@ CREATE TABLE IF NOT EXISTS rules (
     action TEXT NOT NULL,
     params TEXT NOT NULL DEFAULT '{}'
 );
+-- fixed comparison reference per endpoint
+CREATE TABLE IF NOT EXISTS baselines (
+    endpoint TEXT PRIMARY KEY,
+    flow_id INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS automation_scripts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
@@ -307,6 +312,7 @@ class Store:
     def delete_session(self, sid: int) -> None:
         self.db.execute("DELETE FROM flows WHERE session_id=?", (sid,))
         self.db.execute("DELETE FROM sessions WHERE id=?", (sid,))
+        self._drop_stale_baselines()
         self.db.commit()
         if sid == self.current_session_id:
             row = self.db.execute("SELECT id FROM sessions ORDER BY created DESC LIMIT 1").fetchone()
@@ -386,7 +392,8 @@ class Store:
         cols = ", ".join(f"f.{c.strip()}" for c in SUMMARY_COLS.split(","))
         sql = (
             f"SELECT {cols}, p.ts AS prev_ts, "
-            "(f.req_fp IS NOT NULL AND f.req_fp = p.req_fp) AS repeat "
+            "(f.req_fp IS NOT NULL AND f.req_fp = p.req_fp) AS repeat, "
+            "(f.id IN (SELECT flow_id FROM baselines)) AS is_baseline "
             "FROM flows f LEFT JOIN flows p ON p.id = f.prev_id"
         )
         args: list[Any] = []
@@ -404,6 +411,7 @@ class Store:
             prev_ts = d.pop("prev_ts")
             d["dt_prev_ms"] = (d["ts"] - prev_ts) * 1000 if prev_ts is not None else None
             d["repeat"] = bool(d["repeat"])
+            d["is_baseline"] = bool(d["is_baseline"])
             d["rules"] = json.loads(d["rules"]) if d["rules"] else []
             out.append(d)
         return out
@@ -417,6 +425,8 @@ class Store:
         d["resp_headers"] = json.loads(d["resp_headers"]) if d["resp_headers"] else []
         d["rules"] = json.loads(d["rules"]) if d["rules"] else []
         d["original"] = json.loads(d["original"]) if d["original"] else None
+        b = self.db.execute("SELECT flow_id FROM baselines WHERE endpoint=?", (d["endpoint"],)).fetchone()
+        d["baseline_id"] = b["flow_id"] if b else None
         if d["prev_id"]:
             p = self.db.execute("SELECT ts FROM flows WHERE id=?", (d["prev_id"],)).fetchone()
             d["dt_prev_ms"] = (d["ts"] - p["ts"]) * 1000 if p else None
@@ -426,7 +436,24 @@ class Store:
 
     def clear_session(self, sid: int) -> None:
         self.db.execute("DELETE FROM flows WHERE session_id=?", (sid,))
+        self._drop_stale_baselines()
         self.db.commit()
+
+    # ---------- baselines ----------
+    def set_baseline(self, fid: int) -> None:
+        f = self.db.execute("SELECT endpoint FROM flows WHERE id=?", (fid,)).fetchone()
+        if not f:
+            raise KeyError(fid)
+        self.db.execute("INSERT INTO baselines(endpoint, flow_id) VALUES(?, ?) "
+                        "ON CONFLICT(endpoint) DO UPDATE SET flow_id=excluded.flow_id", (f["endpoint"], fid))
+        self.db.commit()
+
+    def clear_baseline(self, fid: int) -> None:
+        self.db.execute("DELETE FROM baselines WHERE flow_id=?", (fid,))
+        self.db.commit()
+
+    def _drop_stale_baselines(self) -> None:
+        self.db.execute("DELETE FROM baselines WHERE flow_id NOT IN (SELECT id FROM flows)")
 
     def endpoint_history(self, endpoint: str, before_ts: float, limit: int = 50) -> list[dict]:
         """Requests of the same endpoint across all sessions (for comparisons with older sessions)."""

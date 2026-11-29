@@ -349,6 +349,19 @@ export const de: Record<string, string> = {
   "Apply changes": "Änderungen übernehmen",
   "Start (root)": "Starten (Root)",
 
+  // ---------- HAR / baseline ----------
+  "Import a HAR file (e.g. from browser DevTools) as a new session": "HAR-Datei (z. B. aus den Browser-DevTools) als neue Session importieren",
+  "Not a HAR file (log.entries missing)": "Keine HAR-Datei (log.entries fehlt)",
+  "Imported {n} entries into a new session": "{n} Einträge in eine neue Session importiert",
+  "HAR 1.2 for browser DevTools and other tools (raw requests and responses, no report text).":
+    "HAR 1.2 für Browser-DevTools und andere Tools (rohe Requests und Responses, ohne Berichtstext).",
+  Baseline: "Baseline",
+  "Baseline #{id}": "Baseline #{id}",
+  "Set as baseline": "Als Baseline setzen",
+  "Remove the baseline mark": "Baseline-Markierung entfernen",
+  "Use this request as the fixed comparison reference for its endpoint (Diff tab)":
+    "Diesen Request als feste Vergleichsreferenz für seinen Endpunkt verwenden (Diff-Tab)",
+
   // ---------- automation ----------
   "Open page": "Seite öffnen",
   Click: "Klicken",
