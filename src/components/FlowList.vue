@@ -1,0 +1,57 @@
+<script setup lang="ts">
+import { nextTick, ref, watch } from "vue";
+import { state, visibleFlows } from "../state";
+import { fmtBytes, fmtDuration, fmtTime, statusClass } from "../util/format";
+
+const scroller = ref<HTMLElement | null>(null);
+
+watch(
+  () => visibleFlows.value.length,
+  async () => {
+    if (!state.follow) return;
+    await nextTick();
+    if (scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight;
+  },
+);
+
+function onKey(e: KeyboardEvent) {
+  const list = visibleFlows.value;
+  if (!list.length) return;
+  const i = list.findIndex((f) => f.id === state.selectedId);
+  if (e.key === "ArrowDown") state.selectedId = list[Math.min(list.length - 1, i + 1)].id;
+  else if (e.key === "ArrowUp") state.selectedId = list[Math.max(0, i - 1)].id;
+  else return;
+  e.preventDefault();
+  nextTick(() => scroller.value?.querySelector(".row.sel")?.scrollIntoView({ block: "nearest" }));
+}
+</script>
+
+<template>
+  <section class="pane flows" tabindex="0" @keydown="onKey">
+    <div class="pane-head">
+      <span>Requests ({{ visibleFlows.length }})</span>
+      <label class="follow"><input v-model="state.follow" type="checkbox" /> Live folgen</label>
+    </div>
+    <div class="row head">
+      <span>#</span><span>Zeit</span><span>Meth.</span><span>Pfad</span>
+      <span>Status</span><span>Dauer</span><span>Größe</span><span>Δt</span>
+    </div>
+    <div ref="scroller" class="list">
+      <div v-for="f in visibleFlows" :key="f.id" class="row" :class="{ sel: f.id === state.selectedId }"
+        @click="state.selectedId = f.id">
+        <span class="dim">{{ f.id }}</span>
+        <span class="mono">{{ fmtTime(f.ts) }}</span>
+        <span class="method" :class="'m-' + f.method">{{ f.method }}</span>
+        <span class="path" :title="f.host + f.path + (f.query ? '?' + f.query : '')">
+          {{ f.path }}<span v-if="f.query" class="dim">?{{ f.query }}</span>
+        </span>
+        <span :class="statusClass(f.status, f.error)">{{ f.error ? "ERR" : f.status ?? "…" }}</span>
+        <span class="num">{{ fmtDuration(f.duration_ms) }}</span>
+        <span class="num">{{ fmtBytes(f.req_size) }}</span>
+        <span class="num" :title="f.prev_id ? 'seit #' + f.prev_id : 'erster Request dieses Endpunkts'">
+          {{ f.dt_prev_ms === null ? "–" : fmtDuration(f.dt_prev_ms) }}
+        </span>
+      </div>
+    </div>
+  </section>
+</template>

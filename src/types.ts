@@ -1,0 +1,93 @@
+export interface FlowSummary {
+  id: number;
+  session_id: number;
+  ts: number;
+  method: string;
+  scheme: string;
+  host: string;
+  port: number;
+  path: string;
+  query: string;
+  endpoint: string;
+  req_ctype: string;
+  req_size: number;
+  status: number | null;
+  reason: string | null;
+  resp_ctype: string | null;
+  resp_size: number | null;
+  duration_ms: number | null;
+  error: string | null;
+  prev_id: number | null;
+  dt_prev_ms: number | null;
+}
+
+export type BodyKind =
+  | "json" | "form" | "multipart" | "text" | "image" | "binary" | "empty" | "not_stored" | "pending";
+
+export interface BodyView {
+  kind: BodyKind;
+  size?: number;
+  ctype?: string;
+  truncated?: boolean;
+  data?: unknown;
+  text?: string;
+  base64?: string;
+  preview_truncated?: boolean;
+}
+
+export interface FlowDetail extends FlowSummary {
+  http_version: string;
+  req_headers: [string, string][];
+  resp_headers: [string, string][];
+  resp_ts: number | null;
+  req_truncated: number;
+  resp_truncated: number;
+  request_body: BodyView;
+  response_body: BodyView;
+}
+
+export interface Session {
+  id: number;
+  name: string;
+  created: number;
+  note: string;
+  flow_count: number;
+}
+
+export interface Settings {
+  proxy_port: number;
+  api_port: number;
+  upstream_insecure: boolean;
+  capture: {
+    enabled: boolean;
+    methods: string[];
+    include: string[];
+    exclude: string[];
+    store_responses: boolean;
+    max_body_bytes: number;
+  };
+  browser: { kind: "chromium" | "firefox"; path: string; profile_dir: string; extra_args: string; start_url: string };
+  intercept_timeout_s: number;
+  ui: { mask_headers: boolean; mask_list: string[]; tree_expand_depth: number };
+}
+
+export interface Status {
+  app: string;
+  version: string;
+  proxy_port: number;
+  api_port: number;
+  proxy_running: boolean;
+  proxy_error: string | null;
+  current_session_id: number;
+  capture_enabled: boolean;
+  data_dir: string;
+  ca_available: boolean;
+}
+
+export interface HistoryEntry {
+  id: number;
+  session_id: number;
+  ts: number;
+  status: number | null;
+  session_name: string;
+}

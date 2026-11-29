@@ -1,0 +1,129 @@
+"""Entry point: runs mitmproxy and the API server in one asyncio loop."""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import logging
+import sys
+import threading
+from pathlib import Path
+
+import uvicorn
+from mitmproxy.options import Options
+from mitmproxy.tools.dump import DumpMaster
+
+from .api import Hub, create_app
+from .capture import Capture
+from .config import APP_NAME, VERSION, Config, default_data_dir
+from .store import Store
+
+log = logging.getLogger("postscope")
+
+
+class Core:
+    def __init__(self, data_dir: Path):
+        self.data_dir = data_dir
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.confdir = data_dir / "mitmproxy"
+        self.config = Config(data_dir)
+        self.store = Store(data_dir / "postscope.sqlite")
+        self.hub = Hub()
+        self.master: DumpMaster | None = None
+        self.proxy_running = False
+        self.proxy_error: str | None = None
+
+    def set_proxy_port(self, port: int) -> None:
+        if self.master:
+            # Changing "mode" makes mitmproxy rebind its listeners at runtime
+            self.master.options.update(mode=[f"regular@{port}"])
+
+    def apply_runtime_options(self) -> None:
+        if self.master:
+            self.master.options.update(ssl_insecure=bool(self.config["upstream_insecure"]))
+
+    async def run(self, ui_dir: Path | None, watch_stdin: bool) -> None:
+        opts = Options(
+            listen_host="127.0.0.1",
+            mode=[f"regular@{self.config['proxy_port']}"],
+            confdir=str(self.confdir),
+            ssl_insecure=bool(self.config["upstream_insecure"]),
+        )
+        self.master = DumpMaster(opts, with_termlog=False, with_dumper=False)
+        self.master.addons.add(Capture(self.config, self.store, self.hub.broadcast))
+
+        app = create_app(self, ui_dir)
+        server = uvicorn.Server(
+            uvicorn.Config(app, host="127.0.0.1", port=self.config["api_port"], log_level="warning")
+        )
+
+        loop = asyncio.get_running_loop()
+        if watch_stdin:
+            # Started as Tauri sidecar: exit when the parent closes our stdin
+            def watch():
+                try:
+                    while sys.stdin.readline():
+                        pass
+                except Exception:  # noqa: BLE001
+                    pass
+                loop.call_soon_threadsafe(lambda: setattr(server, "should_exit", True))
+
+            threading.Thread(target=watch, daemon=True).start()
+
+        async def run_proxy():
+            try:
+                self.proxy_running = True
+                await self.master.run()
+            except Exception as e:  # noqa: BLE001
+                self.proxy_error = str(e)
+                log.error("proxy failed: %s", e)
+            finally:
+                self.proxy_running = False
+
+        proxy_task = asyncio.create_task(run_proxy())
+        print(
+            f"{APP_NAME} {VERSION} | proxy 127.0.0.1:{self.config['proxy_port']} | "
+            f"api http://127.0.0.1:{self.config['api_port']} | data {self.data_dir}",
+            flush=True,
+        )
+        try:
+            await server.serve()
+        finally:
+            self.master.shutdown()
+            try:
+                await asyncio.wait_for(proxy_task, timeout=5)
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                pass
+
+
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(prog="postscope-core", description=f"{APP_NAME} core (proxy + API)")
+    p.add_argument("--data-dir", type=Path, default=None, help="Datenverzeichnis (Config, DB, Zertifikate)")
+    p.add_argument("--ui-dir", type=Path, default=None, help="Gebaute UI ausliefern (Headless-Modus)")
+    p.add_argument("--proxy-port", type=int, default=None)
+    p.add_argument("--api-port", type=int, default=None)
+    p.add_argument("--watch-stdin", action="store_true", help="Beenden wenn stdin geschlossen wird (Sidecar)")
+    args = p.parse_args(argv)
+
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    logging.getLogger("mitmproxy.proxy.server").setLevel(logging.WARNING)
+    core = Core(args.data_dir or default_data_dir())
+    if args.proxy_port:
+        core.config.values["proxy_port"] = args.proxy_port
+    if args.api_port:
+        core.config.values["api_port"] = args.api_port
+
+    ui_dir = args.ui_dir
+    if ui_dir is None:
+        # Bundled UI inside the PyInstaller binary
+        bundled = Path(getattr(sys, "_MEIPASS", "")) / "ui"
+        if bundled.is_dir():
+            ui_dir = bundled
+
+    try:
+        asyncio.run(core.run(ui_dir, args.watch_stdin))
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,76 @@
+<script setup lang="ts">
+import { computed, ref, watch } from "vue";
+import { api } from "../api";
+import { run } from "../state";
+import type { FlowDetail, HistoryEntry } from "../types";
+import { comparable, diff, headersToObject, totalChanges } from "../util/diff";
+import { fmtDateTime, fmtDuration } from "../util/format";
+import DiffNode from "./DiffNode.vue";
+
+const props = defineProps<{ flow: FlowDetail }>();
+
+type Part = "request" | "response" | "req_headers" | "resp_headers";
+const part = ref<Part>("request");
+const onlyChanges = ref(false);
+const history = ref<HistoryEntry[]>([]);
+const otherId = ref<number | null>(null);
+const other = ref<FlowDetail | null>(null);
+
+async function loadHistory() {
+  const r = await run(() => api.get<{ history: HistoryEntry[] }>(`/api/flows/${props.flow.id}/history`));
+  history.value = r?.history ?? [];
+  // default: previous request of the same endpoint in this session, else latest older one
+  otherId.value = props.flow.prev_id ?? history.value[0]?.id ?? null;
+}
+
+watch(() => props.flow.id, loadHistory, { immediate: true });
+watch(otherId, async (id) => {
+  other.value = id === null ? null : ((await run(() => api.get<FlowDetail>(`/api/flows/${id}`))) ?? null);
+}, { immediate: true });
+
+function pick(f: FlowDetail, p: Part): unknown {
+  if (p === "request") return comparable(f.request_body);
+  if (p === "response") return comparable(f.response_body);
+  if (p === "req_headers") return headersToObject(f.req_headers);
+  return headersToObject(f.resp_headers);
+}
+
+const result = computed(() => (other.value ? diff(pick(other.value, part.value), pick(props.flow, part.value)) : null));
+const dt = computed(() => (other.value ? (props.flow.ts - other.value.ts) * 1000 : null));
+
+function label(h: HistoryEntry) {
+  const own = h.session_id === props.flow.session_id ? "" : ` · ${h.session_name}`;
+  return `#${h.id} · ${fmtDateTime(h.ts * 1000)} · ${h.status ?? "…"}${own}${h.id === props.flow.prev_id ? " (Vorgänger)" : ""}`;
+}
+</script>
+
+<template>
+  <div class="diffview">
+    <div class="body-bar">
+      <label>Vergleich mit
+        <select v-model="otherId">
+          <option v-if="!history.length" :value="null">– kein früherer Request dieses Endpunkts –</option>
+          <option v-for="h in history" :key="h.id" :value="h.id">{{ label(h) }}</option>
+        </select>
+      </label>
+      <select v-model="part">
+        <option value="request">Request-Body</option>
+        <option value="response">Response-Body</option>
+        <option value="req_headers">Request-Header</option>
+        <option value="resp_headers">Response-Header</option>
+      </select>
+      <label><input v-model="onlyChanges" type="checkbox" /> nur Änderungen</label>
+      <span class="spacer" />
+      <span v-if="dt !== null" class="badge ts">Δt {{ fmtDuration(dt) }}</span>
+      <span v-if="result" class="badge chg">{{ totalChanges(result) }} Änderungen</span>
+    </div>
+    <div v-if="!other" class="empty">Kein Vergleichs-Request vorhanden.</div>
+    <div v-else-if="result" class="tree">
+      <div class="legend dim">
+        <span class="removed">− entfernt</span> <span class="added">+ neu</span> <span class="changed">~ geändert</span>
+        · links #{{ other.id }}, rechts #{{ flow.id }}
+      </div>
+      <DiffNode :node="result" :depth="0" :only-changes="onlyChanges" />
+    </div>
+  </div>
+</template>

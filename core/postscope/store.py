@@ -1,0 +1,229 @@
+"""SQLite storage for sessions and captured flows."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+from pathlib import Path
+from typing import Any
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    created REAL NOT NULL,
+    note TEXT DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS flows (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    ts REAL NOT NULL,
+    method TEXT NOT NULL,
+    scheme TEXT NOT NULL,
+    host TEXT NOT NULL,
+    port INTEGER NOT NULL,
+    path TEXT NOT NULL,
+    query TEXT NOT NULL DEFAULT '',
+    endpoint TEXT NOT NULL,
+    http_version TEXT DEFAULT '',
+    req_headers TEXT NOT NULL,
+    req_ctype TEXT DEFAULT '',
+    req_body BLOB,
+    req_size INTEGER DEFAULT 0,
+    req_truncated INTEGER DEFAULT 0,
+    status INTEGER,
+    reason TEXT,
+    resp_headers TEXT,
+    resp_ctype TEXT DEFAULT '',
+    resp_body BLOB,
+    resp_size INTEGER,
+    resp_truncated INTEGER DEFAULT 0,
+    resp_ts REAL,
+    duration_ms REAL,
+    error TEXT,
+    prev_id INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_flows_session ON flows(session_id, ts);
+CREATE INDEX IF NOT EXISTS idx_flows_endpoint ON flows(endpoint, ts);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+"""
+
+SUMMARY_COLS = (
+    "id, session_id, ts, method, scheme, host, port, path, query, endpoint, "
+    "req_ctype, req_size, status, reason, resp_ctype, resp_size, duration_ms, error, prev_id"
+)
+
+
+class Store:
+    def __init__(self, db_path: Path):
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(str(db_path), check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA foreign_keys=ON")
+        self.db.executescript(SCHEMA)
+        self.db.commit()
+        self.current_session_id = self._init_current_session()
+
+    # ---------- sessions ----------
+    def _init_current_session(self) -> int:
+        row = self.db.execute("SELECT value FROM meta WHERE key='current_session'").fetchone()
+        if row:
+            sid = int(row["value"])
+            if self.db.execute("SELECT 1 FROM sessions WHERE id=?", (sid,)).fetchone():
+                return sid
+        return self.create_session(None)
+
+    def create_session(self, name: str | None) -> int:
+        now = time.time()
+        if not name:
+            name = "Session " + time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now))
+        cur = self.db.execute("INSERT INTO sessions(name, created) VALUES(?, ?)", (name, now))
+        self.db.commit()
+        self.set_current_session(cur.lastrowid)
+        return cur.lastrowid
+
+    def set_current_session(self, sid: int) -> None:
+        self.db.execute(
+            "INSERT INTO meta(key, value) VALUES('current_session', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (str(sid),),
+        )
+        self.db.commit()
+        self.current_session_id = sid
+
+    def list_sessions(self) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT s.id, s.name, s.created, s.note, COUNT(f.id) AS flow_count "
+            "FROM sessions s LEFT JOIN flows f ON f.session_id = s.id "
+            "GROUP BY s.id ORDER BY s.created DESC"
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def rename_session(self, sid: int, name: str | None, note: str | None) -> None:
+        if name is not None:
+            self.db.execute("UPDATE sessions SET name=? WHERE id=?", (name, sid))
+        if note is not None:
+            self.db.execute("UPDATE sessions SET note=? WHERE id=?", (note, sid))
+        self.db.commit()
+
+    def delete_session(self, sid: int) -> None:
+        self.db.execute("DELETE FROM flows WHERE session_id=?", (sid,))
+        self.db.execute("DELETE FROM sessions WHERE id=?", (sid,))
+        self.db.commit()
+        if sid == self.current_session_id:
+            row = self.db.execute("SELECT id FROM sessions ORDER BY created DESC LIMIT 1").fetchone()
+            if row:
+                self.set_current_session(row["id"])
+            else:
+                self.create_session(None)
+
+    # ---------- flows ----------
+    def insert_request(self, data: dict[str, Any]) -> dict:
+        sid = self.current_session_id
+        prev = self.db.execute(
+            "SELECT id FROM flows WHERE session_id=? AND endpoint=? ORDER BY ts DESC, id DESC LIMIT 1",
+            (sid, data["endpoint"]),
+        ).fetchone()
+        cur = self.db.execute(
+            "INSERT INTO flows(session_id, ts, method, scheme, host, port, path, query, endpoint, "
+            "http_version, req_headers, req_ctype, req_body, req_size, req_truncated, prev_id) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                sid,
+                data["ts"],
+                data["method"],
+                data["scheme"],
+                data["host"],
+                data["port"],
+                data["path"],
+                data["query"],
+                data["endpoint"],
+                data["http_version"],
+                json.dumps(data["headers"]),
+                data["ctype"],
+                data["body"],
+                data["size"],
+                int(data["truncated"]),
+                prev["id"] if prev else None,
+            ),
+        )
+        self.db.commit()
+        return self.get_summary(cur.lastrowid)
+
+    def update_response(self, fid: int, data: dict[str, Any]) -> dict | None:
+        self.db.execute(
+            "UPDATE flows SET status=?, reason=?, resp_headers=?, resp_ctype=?, resp_body=?, "
+            "resp_size=?, resp_truncated=?, resp_ts=?, duration_ms=? WHERE id=?",
+            (
+                data["status"],
+                data["reason"],
+                json.dumps(data["headers"]),
+                data["ctype"],
+                data["body"],
+                data["size"],
+                int(data["truncated"]),
+                data["ts"],
+                data["duration_ms"],
+                fid,
+            ),
+        )
+        self.db.commit()
+        return self.get_summary(fid)
+
+    def update_error(self, fid: int, error: str) -> dict | None:
+        self.db.execute("UPDATE flows SET error=? WHERE id=?", (error, fid))
+        self.db.commit()
+        return self.get_summary(fid)
+
+    def get_summary(self, fid: int) -> dict | None:
+        rows = self.list_flows(ids=[fid])
+        return rows[0] if rows else None
+
+    def list_flows(self, session_id: int | None = None, ids: list[int] | None = None, limit: int = 5000) -> list[dict]:
+        cols = ", ".join(f"f.{c.strip()}" for c in SUMMARY_COLS.split(","))
+        sql = f"SELECT {cols}, p.ts AS prev_ts FROM flows f LEFT JOIN flows p ON p.id = f.prev_id"
+        args: list[Any] = []
+        if ids is not None:
+            sql += f" WHERE f.id IN ({','.join('?' * len(ids))})"
+            args.extend(ids)
+        else:
+            sql += " WHERE f.session_id=?"
+            args.append(session_id if session_id is not None else self.current_session_id)
+        sql += " ORDER BY f.ts ASC, f.id ASC LIMIT ?"
+        args.append(limit)
+        out = []
+        for r in self.db.execute(sql, args).fetchall():
+            d = dict(r)
+            prev_ts = d.pop("prev_ts")
+            d["dt_prev_ms"] = (d["ts"] - prev_ts) * 1000 if prev_ts is not None else None
+            out.append(d)
+        return out
+
+    def get_flow(self, fid: int) -> dict | None:
+        r = self.db.execute("SELECT * FROM flows WHERE id=?", (fid,)).fetchone()
+        if not r:
+            return None
+        d = dict(r)
+        d["req_headers"] = json.loads(d["req_headers"]) if d["req_headers"] else []
+        d["resp_headers"] = json.loads(d["resp_headers"]) if d["resp_headers"] else []
+        if d["prev_id"]:
+            p = self.db.execute("SELECT ts FROM flows WHERE id=?", (d["prev_id"],)).fetchone()
+            d["dt_prev_ms"] = (d["ts"] - p["ts"]) * 1000 if p else None
+        else:
+            d["dt_prev_ms"] = None
+        return d
+
+    def clear_session(self, sid: int) -> None:
+        self.db.execute("DELETE FROM flows WHERE session_id=?", (sid,))
+        self.db.commit()
+
+    def endpoint_history(self, endpoint: str, before_ts: float, limit: int = 50) -> list[dict]:
+        """Requests of the same endpoint across all sessions (for comparisons with older sessions)."""
+        rows = self.db.execute(
+            "SELECT f.id, f.session_id, f.ts, f.status, s.name AS session_name FROM flows f "
+            "JOIN sessions s ON s.id = f.session_id WHERE f.endpoint=? AND f.ts<? "
+            "ORDER BY f.ts DESC LIMIT ?",
+            (endpoint, before_ts, limit),
+        ).fetchall()
+        return [dict(r) for r in rows]

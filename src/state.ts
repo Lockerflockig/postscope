@@ -1,0 +1,169 @@
+import { computed, reactive } from "vue";
+import { api, connectWs } from "./api";
+import type { FlowSummary, Session, Settings, Status } from "./types";
+
+interface Toast {
+  id: number;
+  kind: "info" | "error";
+  text: string;
+}
+
+export const state = reactive({
+  ready: false,
+  bootError: "" as string,
+  wsOpen: false,
+  status: null as Status | null,
+  settings: null as Settings | null,
+  sessions: [] as Session[],
+  currentSessionId: 0, // session receiving new captures
+  viewSessionId: 0, // session shown in the UI
+  flows: [] as FlowSummary[],
+  selectedId: null as number | null,
+  endpointFilter: null as string | null,
+  search: "",
+  follow: true,
+  flowVersion: {} as Record<number, number>, // bumps when a flow updates -> detail refetch
+  lightbox: null as string | null,
+  showSettings: false,
+  toasts: [] as Toast[],
+});
+
+let toastId = 0;
+export function toast(text: string, kind: Toast["kind"] = "info", ms = 5000): void {
+  const id = ++toastId;
+  state.toasts.push({ id, kind, text });
+  setTimeout(() => {
+    const i = state.toasts.findIndex((t) => t.id === id);
+    if (i >= 0) state.toasts.splice(i, 1);
+  }, ms);
+}
+
+export async function run<T>(fn: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return await fn();
+  } catch (e) {
+    toast(e instanceof Error ? e.message : String(e), "error", 8000);
+    return undefined;
+  }
+}
+
+export async function loadStatus(): Promise<void> {
+  state.status = await api.get<Status>("/api/status");
+}
+
+export async function loadSettings(): Promise<void> {
+  state.settings = await api.get<Settings>("/api/settings");
+}
+
+export async function loadSessions(): Promise<void> {
+  const r = await api.get<{ sessions: Session[]; current: number }>("/api/sessions");
+  const followCurrent = state.viewSessionId === state.currentSessionId || state.viewSessionId === 0;
+  state.sessions = r.sessions;
+  const prevCurrent = state.currentSessionId;
+  state.currentSessionId = r.current;
+  if (!r.sessions.some((s) => s.id === state.viewSessionId) || (followCurrent && prevCurrent !== r.current)) {
+    await viewSession(r.current);
+  }
+}
+
+export async function loadFlows(): Promise<void> {
+  const r = await api.get<{ flows: FlowSummary[] }>(`/api/flows?session_id=${state.viewSessionId}`);
+  state.flows = r.flows;
+}
+
+export async function viewSession(id: number): Promise<void> {
+  state.viewSessionId = id;
+  state.selectedId = null;
+  state.endpointFilter = null;
+  await loadFlows();
+}
+
+function upsertFlow(f: FlowSummary): void {
+  if (f.session_id !== state.viewSessionId) return;
+  const i = state.flows.findIndex((x) => x.id === f.id);
+  if (i >= 0) state.flows[i] = f;
+  else state.flows.push(f);
+  state.flowVersion[f.id] = (state.flowVersion[f.id] || 0) + 1;
+  const s = state.sessions.find((x) => x.id === f.session_id);
+  if (s && i < 0) s.flow_count++;
+}
+
+export function startLive(): void {
+  connectWs(
+    async (msg) => {
+      if (msg.type === "flow") upsertFlow(msg.flow);
+      else if (msg.type === "sessions") await run(loadSessions);
+      else if (msg.type === "settings") state.settings = msg.settings;
+    },
+    async (open) => {
+      const wasClosed = !state.wsOpen;
+      state.wsOpen = open;
+      // after reconnect, resync everything we might have missed
+      if (open && wasClosed && state.ready) {
+        await run(async () => {
+          await loadStatus();
+          await loadSessions();
+          await loadFlows();
+        });
+      }
+    },
+  );
+}
+
+export const endpoints = computed(() => {
+  const map = new Map<string, { endpoint: string; count: number; last: number; errors: number }>();
+  for (const f of state.flows) {
+    let e = map.get(f.endpoint);
+    if (!e) {
+      e = { endpoint: f.endpoint, count: 0, last: 0, errors: 0 };
+      map.set(f.endpoint, e);
+    }
+    e.count++;
+    e.last = Math.max(e.last, f.ts);
+    if (f.error || (f.status !== null && f.status >= 400)) e.errors++;
+  }
+  return [...map.values()].sort((a, b) => b.last - a.last);
+});
+
+export const visibleFlows = computed(() => {
+  const q = state.search.trim().toLowerCase();
+  return state.flows.filter((f) => {
+    if (state.endpointFilter && f.endpoint !== state.endpointFilter) return false;
+    if (!q) return true;
+    return (
+      f.path.toLowerCase().includes(q) ||
+      f.host.toLowerCase().includes(q) ||
+      f.query.toLowerCase().includes(q) ||
+      String(f.status ?? "").includes(q) ||
+      String(f.id) === q
+    );
+  });
+});
+
+// ---------- simple dialogs (window.prompt/confirm are unreliable in WebViews) ----------
+export const dialog = reactive({
+  open: false,
+  text: "",
+  input: null as string | null,
+  resolve: null as null | ((v: string | boolean | null) => void),
+});
+
+function ask(text: string, input: string | null): Promise<string | boolean | null> {
+  return new Promise((resolve) => Object.assign(dialog, { open: true, text, input, resolve }));
+}
+
+export async function askConfirm(text: string): Promise<boolean> {
+  return (await ask(text, null)) === true;
+}
+
+export async function askText(text: string, value = ""): Promise<string | null> {
+  const r = await ask(text, value);
+  return typeof r === "string" ? r : null;
+}
+
+export function closeDialog(ok: boolean): void {
+  const r = dialog.resolve;
+  dialog.open = false;
+  dialog.resolve = null;
+  r?.(ok ? (dialog.input !== null ? dialog.input : true) : null);
+}

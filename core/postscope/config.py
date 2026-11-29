@@ -1,0 +1,100 @@
+"""Settings handling. Stored as config.json in the data directory."""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+APP_NAME = "PostScope"
+VERSION = "0.1.0"
+
+DEFAULTS: dict[str, Any] = {
+    "proxy_port": 8080,
+    "api_port": 8081,
+    # Accept invalid/self-signed certificates of upstream servers (local test servers)
+    "upstream_insecure": False,
+    "capture": {
+        "enabled": True,
+        # Empty list = all methods
+        "methods": ["POST"],
+        # Patterns: glob on "host/path" or full URL, or "re:<regex>". Empty = everything.
+        "include": [],
+        "exclude": [],
+        "store_responses": True,
+        "max_body_bytes": 20 * 1024 * 1024,
+    },
+    "browser": {
+        "kind": "chromium",  # chromium | firefox
+        "path": "",  # empty = auto detect
+        "profile_dir": "",  # empty = <data_dir>/profiles/<kind>
+        "extra_args": "",
+        "start_url": "about:blank",
+    },
+    # Phase 2: how long intercepted flows are held before auto release (0 = never)
+    "intercept_timeout_s": 60,
+    "ui": {
+        "mask_headers": True,
+        "mask_list": [
+            "authorization",
+            "proxy-authorization",
+            "cookie",
+            "set-cookie",
+            "x-api-key",
+        ],
+        "tree_expand_depth": 3,
+    },
+}
+
+
+def default_data_dir() -> Path:
+    if sys.platform.startswith("win"):
+        base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+    return base / "de.postscope.app"
+
+
+def _merge(base: dict, override: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in override.items():
+        if k in out and isinstance(out[k], dict) and isinstance(v, dict):
+            out[k] = _merge(out[k], v)
+        elif k in out:
+            out[k] = v
+    return out
+
+
+class Config:
+    def __init__(self, data_dir: Path):
+        self.data_dir = data_dir
+        self.path = data_dir / "config.json"
+        self.values: dict[str, Any] = copy.deepcopy(DEFAULTS)
+        self.load()
+
+    def load(self) -> None:
+        if self.path.exists():
+            try:
+                stored = json.loads(self.path.read_text(encoding="utf-8"))
+                self.values = _merge(DEFAULTS, stored)
+            except (OSError, ValueError):
+                # Broken config: keep defaults, don't crash the app
+                self.values = copy.deepcopy(DEFAULTS)
+
+    def save(self) -> None:
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.values, indent=2), encoding="utf-8")
+        tmp.replace(self.path)
+
+    def update(self, new_values: dict) -> dict:
+        self.values = _merge(self.values, new_values)
+        self.save()
+        return self.values
+
+    def __getitem__(self, key: str) -> Any:
+        return self.values[key]

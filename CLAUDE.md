@@ -1,0 +1,65 @@
+# CLAUDE.md – Kontext für Claude Code
+
+Sprache mit dem Nutzer: **Deutsch**. UI-Texte Deutsch, Code/Kommentare Englisch.
+Fahrplan und Status: **PLAN.md** (immer aktualisieren, wenn Punkte erledigt werden). Bauen/Benutzen: README.md.
+
+## Arbeitsweise (Wunsch des Nutzers)
+- Erst besprechen, dann bauen, bei größeren Änderungen.
+- Zuerst Funktion und Basics, Polishing später.
+- Der Nutzer baut und testet selbst auf Linux (verschiedene Distros), Windows und macOS. Kein CI/GitHub-Workflow gewünscht.
+
+## Architektur
+
+```
+Tauri (src-tauri/, Rust)            startet Sidecar, Befehle: api_base, core_log
+  └─ Sidecar postscope-core         PyInstaller-Onefile aus core/
+       ├─ mitmproxy DumpMaster      Proxy 127.0.0.1:<proxy_port> (Standard 8080)
+       │    └─ Addon Capture        core/postscope/capture.py
+       ├─ FastAPI + WebSocket       127.0.0.1:<api_port> (Standard 8081)   core/postscope/api.py
+       ├─ SQLite                    core/postscope/store.py
+       └─ (optional) UI statisch    Headless-Modus, dist/ wird ins Binary gepackt
+Vue-UI (src/)                       spricht nur HTTP/WS mit dem Kern
+```
+
+- **Ein Prozess, ein asyncio-Loop** für Proxy und API (`core/postscope/main.py`). Wichtig für Phase-2-Intercept: Flows in mitmproxy anhalten (`flow.intercept()` / `flow.resume()`) und per API steuern.
+- Kern-Ende: Tauri killt den Child bei `RunEvent::Exit`; zusätzlich beendet sich der Kern bei stdin-EOF (`--watch-stdin`), auch wenn die App abstürzt.
+- UI-Basis-URL: in Tauri über `invoke("api_base")`, im Vite-Dev-Server fest `http://127.0.0.1:8081`, im Headless-Modus `location.origin` (`src/api.ts`).
+- **CSRF-Schutz:** Alle nicht-GET-Aufrufe an `/api/` brauchen den Header `X-PostScope: 1` (Websites im Testbrowser erreichen 127.0.0.1). WebSocket prüft Origin. CORS-Liste in `api.py`.
+- Datenordner: Tauri `app_data_dir()` (Identifier `de.postscope.app`) = Python `default_data_dir()`; Tauri liest daraus nur `api_port` aus `config.json`.
+
+## Dateien
+
+| Pfad | Inhalt |
+|---|---|
+| `core/postscope/config.py` | Defaults + config.json (Merge mit Defaults; unbekannte Keys werden ignoriert) |
+| `core/postscope/store.py` | Schema, Sessions, Flows, `prev_id` (Vorgänger gleicher Endpunkt in derselben Session), History über alle Sessions |
+| `core/postscope/capture.py` | Filter (`flow_matches`), Endpunkt-Normalisierung, Request/Response/Error-Hooks |
+| `core/postscope/bodies.py` | Body → `{kind: json|form|multipart|text|image|binary|empty|not_stored|pending, ...}` |
+| `core/postscope/browser.py` | Browser-Erkennung pro OS, Start mit Testprofil, SPKI-Hash, Firefox user.js + certutil |
+| `core/postscope/api.py` | REST + WS, Hub für Broadcasts |
+| `core/postscope-core.spec` | PyInstaller (collect_all mitmproxy + mitmproxy_rs, UI als Daten `ui/`) |
+| `src/state.ts` | globaler reaktiver Zustand, WS-Handling, Dialoge (eigene statt window.prompt/confirm) |
+| `src/util/detect.ts` | Timestamp- (s/ms/µs/ns, 2000–2100) und Base64-Bild-Erkennung (Signaturen) |
+| `src/util/diff.ts` | Struktureller Diff (Arrays nach Index) |
+| `src/components/` | TopBar, EndpointList, FlowList, FlowDetail, BodyView, JsonNode, ValueView, DiffView, DiffNode, HeadersTable, SettingsDialog |
+
+## API (Kern)
+`GET /api/status` · `GET|PUT /api/settings` · `POST /api/capture/toggle` · `GET|POST /api/sessions` · `POST /api/sessions/{id}/activate` · `PATCH|DELETE /api/sessions/{id}` · `DELETE /api/sessions/{id}/flows` · `GET /api/flows?session_id=` · `GET /api/flows/{id}` · `GET /api/flows/{id}/history` · `GET /api/flows/{id}/raw/{request|response}` · `GET /api/browser/detect` · `POST /api/browser/launch` · `GET /api/ca.pem` · `WS /ws` (Nachrichten: `flow`, `sessions`, `settings`)
+
+## Befehle
+```bash
+./build.sh --core-only && npm run core:unix     # Kern aus Quellcode (Windows: .\build.ps1 -CoreOnly; npm run core:win)
+npm run dev                                       # UI im Browser, http://127.0.0.1:5173
+POSTSCOPE_EXTERNAL_CORE=1 npx tauri dev           # Desktop gegen selbst gestarteten Kern
+npm run typecheck                                 # vue-tsc
+./build.sh / .\build.ps1                          # Vollbuild
+```
+
+## Fallstricke
+- mitmproxy 12 braucht **Python ≥ 3.12**.
+- Proxy-Port live ändern: über `options.update(mode=["regular@PORT"])`; `listen_port` allein bindet nicht neu.
+- mitmproxy signiert Leaf-Zertifikate mit dem CA-Schlüsselpaar → SPKI(Leaf) = SPKI(CA); darauf beruht das Chromium-Pinning.
+- Chromium umgeht den Proxy für localhost standardmäßig → `--proxy-bypass-list=<-loopback>`. Firefox: `network.proxy.allow_hijacking_localhost`.
+- Windows hat ein eigenes, inkompatibles `certutil.exe` → NSS-certutil dort nicht verwenden.
+- Tauri-Sidecar-Namen brauchen das Target-Triple: `src-tauri/binaries/postscope-core-<triple>[.exe]` (machen die Build-Skripte).
+- Testen mit curl: Umgebungs-`NO_PROXY` kann 127.0.0.1 ausnehmen → `curl --noproxy '' -x http://127.0.0.1:8080 ...`.

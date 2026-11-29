@@ -1,0 +1,233 @@
+"""HTTP + WebSocket API for the UI."""
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from fastapi import Body, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+
+from . import browser
+from .bodies import body_view
+from .config import APP_NAME, VERSION
+
+if TYPE_CHECKING:
+    from .main import Core
+
+ALLOWED_ORIGINS = [
+    "tauri://localhost",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+
+
+class Hub:
+    """Keeps track of connected UI websockets."""
+
+    def __init__(self) -> None:
+        self.clients: set[WebSocket] = set()
+
+    async def broadcast(self, msg: dict) -> None:
+        if not self.clients:
+            return
+        text = json.dumps(msg)
+        dead = []
+        for ws in list(self.clients):
+            try:
+                await ws.send_text(text)
+            except Exception:  # noqa: BLE001 - client went away
+                dead.append(ws)
+        for ws in dead:
+            self.clients.discard(ws)
+
+
+def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
+    app = FastAPI(title=APP_NAME, version=VERSION, docs_url=None, redoc_url=None)
+    api_port = core.config["api_port"]
+    origins = ALLOWED_ORIGINS + [f"http://127.0.0.1:{api_port}", f"http://localhost:{api_port}"]
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.middleware("http")
+    async def csrf_guard(request: Request, call_next):
+        # Websites in the test browser can reach 127.0.0.1. Mutating calls must
+        # carry a custom header, which forces a CORS preflight that foreign origins fail.
+        if request.url.path.startswith("/api/") and request.method not in ("GET", "HEAD", "OPTIONS"):
+            if request.headers.get("x-postscope") != "1":
+                return JSONResponse({"detail": "missing X-PostScope header"}, status_code=403)
+        return await call_next(request)
+
+    store = core.store
+    cfg = core.config
+
+    # ---------- status ----------
+    @app.get("/api/status")
+    def status() -> dict:
+        ca_pem, _ = browser.ca_paths(core.confdir)
+        return {
+            "app": APP_NAME,
+            "version": VERSION,
+            "proxy_port": cfg["proxy_port"],
+            "api_port": cfg["api_port"],
+            "proxy_running": core.proxy_running,
+            "proxy_error": core.proxy_error,
+            "current_session_id": store.current_session_id,
+            "capture_enabled": cfg["capture"]["enabled"],
+            "data_dir": str(core.data_dir),
+            "ca_available": ca_pem.exists(),
+        }
+
+    # ---------- settings ----------
+    @app.get("/api/settings")
+    def get_settings() -> dict:
+        return cfg.values
+
+    @app.put("/api/settings")
+    async def put_settings(values: dict = Body(...)) -> dict:
+        old_proxy = cfg["proxy_port"]
+        old_api = cfg["api_port"]
+        cfg.update(values)
+        notes = []
+        if cfg["proxy_port"] != old_proxy:
+            try:
+                core.set_proxy_port(cfg["proxy_port"])
+                notes.append("Proxy-Port übernommen")
+            except Exception as e:  # noqa: BLE001
+                notes.append(f"Proxy-Port konnte nicht gesetzt werden: {e}")
+        core.apply_runtime_options()
+        if cfg["api_port"] != old_api:
+            notes.append("API-Port wird nach Neustart der App aktiv")
+        await core.hub.broadcast({"type": "settings", "settings": cfg.values})
+        return {"settings": cfg.values, "notes": notes}
+
+    @app.post("/api/capture/toggle")
+    async def toggle_capture(payload: dict = Body(default={})) -> dict:
+        enabled = payload.get("enabled")
+        if enabled is None:
+            enabled = not cfg["capture"]["enabled"]
+        cfg.update({"capture": {"enabled": bool(enabled)}})
+        await core.hub.broadcast({"type": "settings", "settings": cfg.values})
+        return {"enabled": cfg["capture"]["enabled"]}
+
+    # ---------- sessions ----------
+    @app.get("/api/sessions")
+    def sessions() -> dict:
+        return {"sessions": store.list_sessions(), "current": store.current_session_id}
+
+    @app.post("/api/sessions")
+    async def new_session(payload: dict = Body(default={})) -> dict:
+        sid = store.create_session(payload.get("name"))
+        await core.hub.broadcast({"type": "sessions"})
+        return {"id": sid}
+
+    @app.post("/api/sessions/{sid}/activate")
+    async def activate_session(sid: int) -> dict:
+        store.set_current_session(sid)
+        await core.hub.broadcast({"type": "sessions"})
+        return {"current": sid}
+
+    @app.patch("/api/sessions/{sid}")
+    async def patch_session(sid: int, payload: dict = Body(...)) -> dict:
+        store.rename_session(sid, payload.get("name"), payload.get("note"))
+        await core.hub.broadcast({"type": "sessions"})
+        return {"ok": True}
+
+    @app.delete("/api/sessions/{sid}")
+    async def delete_session(sid: int) -> dict:
+        store.delete_session(sid)
+        await core.hub.broadcast({"type": "sessions"})
+        return {"ok": True}
+
+    @app.delete("/api/sessions/{sid}/flows")
+    async def clear_session(sid: int) -> dict:
+        store.clear_session(sid)
+        await core.hub.broadcast({"type": "sessions"})
+        return {"ok": True}
+
+    # ---------- flows ----------
+    @app.get("/api/flows")
+    def flows(session_id: int | None = None) -> dict:
+        return {"flows": store.list_flows(session_id)}
+
+    @app.get("/api/flows/{fid}")
+    def flow(fid: int) -> dict[str, Any]:
+        f = store.get_flow(fid)
+        if not f:
+            raise HTTPException(404, "Flow nicht gefunden")
+        req_body = f.pop("req_body")
+        resp_body = f.pop("resp_body")
+        f["request_body"] = body_view(req_body, f["req_ctype"], bool(f["req_truncated"]))
+        if f["status"] is None and f["error"] is None:
+            f["response_body"] = {"kind": "pending"}
+        else:
+            f["response_body"] = body_view(resp_body, f["resp_ctype"] or "", bool(f["resp_truncated"]))
+        return f
+
+    @app.get("/api/flows/{fid}/history")
+    def history(fid: int) -> dict:
+        f = store.get_flow(fid)
+        if not f:
+            raise HTTPException(404, "Flow nicht gefunden")
+        return {"history": store.endpoint_history(f["endpoint"], f["ts"])}
+
+    @app.get("/api/flows/{fid}/raw/{part}")
+    def raw(fid: int, part: str) -> Response:
+        f = store.get_flow(fid)
+        if not f or part not in ("request", "response"):
+            raise HTTPException(404)
+        data = f["req_body"] if part == "request" else f["resp_body"]
+        ctype = f["req_ctype"] if part == "request" else f["resp_ctype"]
+        return Response(content=data or b"", media_type=ctype or "application/octet-stream")
+
+    # ---------- browser ----------
+    @app.get("/api/browser/detect")
+    def detect() -> dict:
+        return {"chromium": browser.detect("chromium"), "firefox": browser.detect("firefox")}
+
+    @app.post("/api/browser/launch")
+    def launch() -> dict:
+        try:
+            return browser.launch(cfg["browser"], core.data_dir, core.confdir, cfg["proxy_port"])
+        except (RuntimeError, OSError) as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.get("/api/ca.pem")
+    def ca_pem() -> FileResponse:
+        pem, _ = browser.ca_paths(core.confdir)
+        if not pem.exists():
+            raise HTTPException(404, "CA noch nicht erzeugt")
+        return FileResponse(pem, filename="postscope-mitmproxy-ca.pem")
+
+    # ---------- websocket ----------
+    @app.websocket("/ws")
+    async def ws(websocket: WebSocket):
+        origin = websocket.headers.get("origin")
+        if origin and origin not in origins:
+            await websocket.close(code=1008)
+            return
+        await websocket.accept()
+        core.hub.clients.add(websocket)
+        try:
+            while True:
+                # we don't expect messages yet; keep the connection open
+                await asyncio.wait_for(websocket.receive_text(), timeout=None)
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+        finally:
+            core.hub.clients.discard(websocket)
+
+    # ---------- static UI (headless mode) ----------
+    if ui_dir and (ui_dir / "index.html").exists():
+        app.mount("/", StaticFiles(directory=str(ui_dir), html=True), name="ui")
+
+    return app

@@ -1,0 +1,159 @@
+"""mitmproxy addon: filters flows, stores them and notifies the UI."""
+from __future__ import annotations
+
+import fnmatch
+import re
+import time
+from typing import Awaitable, Callable
+
+from mitmproxy import http
+
+from .config import Config
+from .store import Store
+
+# Path segments that look like IDs get replaced by {id} so that
+# /user/123/orders and /user/456/orders count as the same endpoint.
+_ID_PATTERNS = [
+    re.compile(r"^\d+$"),
+    re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"),
+    re.compile(r"^[0-9a-fA-F]{16,}$"),
+    # long opaque tokens: letters and digits mixed, >= 24 chars
+    re.compile(r"^(?=.*\d)(?=.*[A-Za-z])[A-Za-z0-9_\-]{24,}$"),
+]
+
+
+def normalize_path(path: str) -> str:
+    parts = path.split("/")
+    out = []
+    for p in parts:
+        if p and any(rx.match(p) for rx in _ID_PATTERNS):
+            out.append("{id}")
+        else:
+            out.append(p)
+    return "/".join(out) or "/"
+
+
+def _match_one(pattern: str, url: str, host_path: str) -> bool:
+    pattern = pattern.strip()
+    if not pattern:
+        return False
+    if pattern.startswith("re:"):
+        try:
+            return re.search(pattern[3:], url) is not None
+        except re.error:
+            return False
+    # Plain text without wildcards = substring match (most intuitive for "/api/login")
+    if not any(c in pattern for c in "*?["):
+        return pattern in url
+    return fnmatch.fnmatchcase(host_path, pattern) or fnmatch.fnmatchcase(url, pattern)
+
+
+def flow_matches(cfg: dict, method: str, url: str, host_path: str) -> bool:
+    methods = [m.upper() for m in cfg.get("methods", []) if m]
+    if methods and method.upper() not in methods:
+        return False
+    include = [p for p in cfg.get("include", []) if p.strip()]
+    exclude = [p for p in cfg.get("exclude", []) if p.strip()]
+    if include and not any(_match_one(p, url, host_path) for p in include):
+        return False
+    if any(_match_one(p, url, host_path) for p in exclude):
+        return False
+    return True
+
+
+def _headers(h: http.Headers) -> list[list[str]]:
+    return [[k, v] for k, v in h.items(multi=True)]
+
+
+def _body(msg: http.Message, limit: int) -> tuple[bytes, int, bool]:
+    try:
+        raw = msg.get_content(strict=False) or b""
+    except ValueError:
+        raw = msg.raw_content or b""
+    size = len(raw)
+    if size > limit:
+        return raw[:limit], size, True
+    return raw, size, False
+
+
+Broadcast = Callable[[dict], Awaitable[None]]
+
+
+class Capture:
+    def __init__(self, config: Config, store: Store, broadcast: Broadcast):
+        self.config = config
+        self.store = store
+        self.broadcast = broadcast
+
+    async def request(self, flow: http.HTTPFlow) -> None:
+        cap = self.config["capture"]
+        if not cap.get("enabled", True):
+            return
+        req = flow.request
+        # Don't record traffic to our own API/UI
+        if req.host in ("127.0.0.1", "localhost") and req.port == self.config["api_port"]:
+            return
+        host_path = f"{req.pretty_host}{req.path.split('?', 1)[0]}"
+        url = req.pretty_url
+        if not flow_matches(cap, req.method, url, host_path):
+            return
+
+        body, size, truncated = _body(req, cap.get("max_body_bytes", 20 * 1024 * 1024))
+        path_only, _, query = req.path.partition("?")
+        summary = self.store.insert_request(
+            {
+                "ts": req.timestamp_start or time.time(),
+                "method": req.method,
+                "scheme": req.scheme,
+                "host": req.pretty_host,
+                "port": req.port,
+                "path": path_only,
+                "query": query,
+                "endpoint": f"{req.method} {req.pretty_host}{normalize_path(path_only)}",
+                "http_version": req.http_version,
+                "headers": _headers(req.headers),
+                "ctype": req.headers.get("content-type", ""),
+                "body": body,
+                "size": size,
+                "truncated": truncated,
+            }
+        )
+        flow.metadata["postscope_id"] = summary["id"]
+        await self.broadcast({"type": "flow", "flow": summary})
+
+    async def response(self, flow: http.HTTPFlow) -> None:
+        fid = flow.metadata.get("postscope_id")
+        if fid is None or flow.response is None:
+            return
+        cap = self.config["capture"]
+        resp = flow.response
+        if cap.get("store_responses", True):
+            body, size, truncated = _body(resp, cap.get("max_body_bytes", 20 * 1024 * 1024))
+        else:
+            body, size, truncated = None, len(resp.raw_content or b""), False
+        start = flow.request.timestamp_start or time.time()
+        end = resp.timestamp_end or time.time()
+        summary = self.store.update_response(
+            fid,
+            {
+                "status": resp.status_code,
+                "reason": resp.reason,
+                "headers": _headers(resp.headers),
+                "ctype": resp.headers.get("content-type", ""),
+                "body": body,
+                "size": size,
+                "truncated": truncated,
+                "ts": end,
+                "duration_ms": (end - start) * 1000,
+            },
+        )
+        if summary:
+            await self.broadcast({"type": "flow", "flow": summary})
+
+    async def error(self, flow: http.HTTPFlow) -> None:
+        fid = flow.metadata.get("postscope_id")
+        if fid is None or flow.error is None:
+            return
+        summary = self.store.update_error(fid, flow.error.msg)
+        if summary:
+            await self.broadcast({"type": "flow", "flow": summary})
