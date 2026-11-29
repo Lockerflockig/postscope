@@ -1,4 +1,4 @@
-import { computed, nextTick, reactive } from "vue";
+import { computed, reactive } from "vue";
 import { api, connectWs } from "./api";
 import { i18n, setLang } from "./i18n";
 import { isInterceptPopout, popoutAlive } from "./util/popout";
@@ -268,5 +268,4 @@ export function moveSelection(delta: number): void {
   const i = list.findIndex((f) => f.id === state.selectedId);
   const j = delta === Infinity ? list.length - 1 : delta === -Infinity ? 0 : i < 0 ? 0 : Math.max(0, Math.min(list.length - 1, i + delta));
   state.selectedId = list[j].id;
-  nextTick(() => document.querySelector(".flows .row.sel")?.scrollIntoView({ block: "nearest" }));
 }

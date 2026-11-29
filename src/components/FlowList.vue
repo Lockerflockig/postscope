@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { t } from "../i18n";
 import { moveSelection, state, visibleFlows } from "../state";
 import { fmtBytes, fmtDuration, fmtTime, methodClass, statusClass } from "../util/format";
@@ -15,12 +15,65 @@ const wsLabel = (endpoint: string) => {
   return i >= 0 ? endpoint.slice(i + 3) : "";
 };
 
+// ---------- virtual scrolling: only the rows in view (+ overscan) are rendered ----------
+const ROW_H = 24; // fixed row height in px (also in style.css: .vrows .row)
+const OVERSCAN = 15;
+const scrollTop = ref(0);
+const viewH = ref(600);
+const range = computed(() => {
+  const n = visibleFlows.value.length;
+  const start = Math.max(0, Math.floor(scrollTop.value / ROW_H) - OVERSCAN);
+  const end = Math.min(n, Math.ceil((scrollTop.value + viewH.value) / ROW_H) + OVERSCAN);
+  return { start, end };
+});
+const shownFlows = computed(() => visibleFlows.value.slice(range.value.start, range.value.end));
+const onScroll = () => {
+  scrollTop.value = scroller.value?.scrollTop ?? 0;
+};
+let ro: ResizeObserver | null = null;
+onMounted(() => {
+  ro = new ResizeObserver(() => {
+    viewH.value = scroller.value?.clientHeight ?? viewH.value;
+  });
+  if (scroller.value) ro.observe(scroller.value);
+});
+onBeforeUnmount(() => ro?.disconnect());
+
+function setScroll(top: number) {
+  const el = scroller.value;
+  if (!el) return;
+  el.scrollTop = top;
+  scrollTop.value = el.scrollTop;
+}
+
 watch(
   () => visibleFlows.value.length,
   async () => {
     if (!state.follow) return;
     await nextTick();
-    if (scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight;
+    if (scroller.value) setScroll(scroller.value.scrollHeight);
+  },
+);
+
+// keep the selected row visible (keyboard, "#prev" links in the detail view)
+watch(
+  () => state.selectedId,
+  async (id) => {
+    const el = scroller.value;
+    if (id === null || !el) return;
+    const i = visibleFlows.value.findIndex((f) => f.id === id);
+    if (i < 0) return;
+    await nextTick();
+    const top = i * ROW_H;
+    if (top < el.scrollTop) setScroll(top);
+    else if (top + ROW_H > el.scrollTop + el.clientHeight) setScroll(top + ROW_H - el.clientHeight);
+  },
+);
+// new session / filter: back to the top unless following live
+watch(
+  () => [state.viewSessionId, state.search],
+  () => {
+    if (!state.follow) setScroll(0);
   },
 );
 
@@ -110,8 +163,10 @@ function onKey(e: KeyboardEvent) {
           :class="hi < 3 ? 'right' : 'left'" :title="t('Drag to change the width, double-click = default')"
           @pointerdown.stop="startColDrag(colIndex(hi), $event)" @dblclick="resetCol(colIndex(hi))" /></span>
     </div>
-    <div ref="scroller" class="list">
-      <div v-for="f in visibleFlows" :key="f.id" class="row"
+    <div ref="scroller" class="list" @scroll.passive="onScroll">
+      <div class="vspace" :style="{ height: visibleFlows.length * ROW_H + 'px' }">
+      <div class="vrows" :style="{ transform: `translateY(${range.start * ROW_H}px)` }">
+      <div v-for="f in shownFlows" :key="f.id" class="row"
         :class="{ sel: f.id === state.selectedId, repeat: highlightRepeats && f.repeat }"
         @click="state.selectedId = f.id" @contextmenu="onRowMenu($event, f)">
         <span class="dim" :title="highlightRepeats && f.repeat ? t('Repeat: same content as #{id}', { id: f.prev_id ?? '' }) : undefined">{{ f.id }}</span>
@@ -130,6 +185,8 @@ function onKey(e: KeyboardEvent) {
         <span class="num" :title="f.prev_id ? t('since #{id}', { id: f.prev_id }) : t('first request of this endpoint')">
           {{ f.dt_prev_ms === null ? "–" : fmtDuration(f.dt_prev_ms) }}
         </span>
+      </div>
+      </div>
       </div>
     </div>
   </section>

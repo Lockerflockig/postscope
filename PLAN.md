@@ -128,5 +128,5 @@ Debugging- und Analyse-Tool für HTTP-Verkehr eines Test-Browsers: gezielt mitle
 - [ ] Helles Theme / Theme-Umschalter
 - [x] Tastaturkürzel: Strg+F / `/` Suche, j/k ↑/↓ Home/End Auswahl, 1–4 Tabs, f Live folgen, c curl, u URL, `?` Übersicht (⌨ oben)
 - [x] Kontextmenü (Rechtsklick): Request-Zeile (URL, curl, Bodies, Endpunkt), URL im Detail, Header (Wert/Name/Zeile, „Alle kopieren“), JSON-Baum (Wert, kompakt, Schlüssel, JSON-Pfad `$.a[0]["x-y"]`)
-- [ ] Virtuelles Scrollen für lange Listen
+- [x] Virtuelles Scrollen in der Request-Liste (feste Zeilenhöhe 24 px, nur sichtbare Zeilen + Puffer; getestet mit 20 000 Einträgen)
 - [ ] Zeitzone/Format für Timestamps einstellbar

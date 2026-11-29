@@ -293,3 +293,6 @@ button.rec.on { background: var(--err); color: #fff; }
 .small-link { font-weight: normal; font-size: 11px; margin-left: 8px; }
 .kbd-list { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 8px 0; }
 .kbd-list kbd { font-family: var(--mono); font-size: 11px; background: var(--bg3); border: 1px solid var(--line); border-radius: 3px; padding: 1px 5px; white-space: nowrap; }
+.vspace { position: relative; }
+.vrows { will-change: transform; }
+.vrows .row { height: 24px; box-sizing: border-box; }
