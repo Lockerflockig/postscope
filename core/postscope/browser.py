@@ -139,17 +139,50 @@ def _spawn(args: list[str]) -> None:
     subprocess.Popen(args, **kwargs)  # noqa: S603 - args built from user's own settings
 
 
+def snap_name(exe: str) -> str | None:
+    """Name of the snap if this browser runs as a snap (Ubuntu), else None.
+
+    Covers /snap/bin/<name>, /snap/<name>/... and Ubuntu's wrapper scripts in /usr/bin
+    (chromium-browser, firefox) that only start the snap."""
+    if IS_WIN or IS_MAC:
+        return None
+    path = shutil.which(exe) or exe
+    parts = Path(path).parts
+    if len(parts) > 2 and parts[1] == "snap":
+        return Path(path).name if parts[2] == "bin" else parts[2]
+    try:
+        if os.path.getsize(path) < 20_000:
+            head = Path(path).read_text(errors="ignore")
+            for line in head.splitlines():
+                if "/snap/bin/" in line:
+                    return line.split("/snap/bin/", 1)[1].split()[0].strip("\"'")
+    except OSError:
+        pass
+    return None
+
+
+def default_profile_dir(kind: str, exe: str, data_dir: Path) -> Path:
+    """Snap browsers can't read hidden folders in $HOME (~/.local/share/...), so their test
+    profile goes into the snap's own writable folder."""
+    snap = snap_name(exe)
+    if snap:
+        return Path.home() / "snap" / snap / "common" / f"postscope-profile-{kind}"
+    return data_dir / "profiles" / kind
+
+
 def launch(settings: dict, data_dir: Path, confdir: Path, proxy_port: int) -> dict:
     kind = settings.get("kind", "chromium")
     exe = settings.get("path") or next(iter(detect(kind)), None)
     if not exe:
         raise RuntimeError(tr("No {kind} browser found. Please set the path in the settings.", kind=kind))
-    profile = Path(settings.get("profile_dir") or (data_dir / "profiles" / kind))
+    profile = Path(settings.get("profile_dir") or default_profile_dir(kind, exe, data_dir))
     profile.mkdir(parents=True, exist_ok=True)
     ca_pem, _ = ca_paths(confdir)
     extra = shlex.split(settings.get("extra_args") or "", posix=not IS_WIN)
     start_url = settings.get("start_url") or "about:blank"
     info: dict = {"exe": exe, "profile": str(profile), "kind": kind}
+    if not settings.get("profile_dir") and snap_name(exe):
+        info["hint"] = tr("Snap browser detected: the test profile is stored in {path} (snaps can't read hidden folders).", path=profile)
     # DevTools endpoint for network throttling; Chromium binds it to 127.0.0.1
     cdp_port = int(settings.get("cdp_port") or 0)
 

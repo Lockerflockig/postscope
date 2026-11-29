@@ -49,6 +49,8 @@ DE: dict[str, str] = {
     "certificate and confirm 'Trust this CA to identify websites'. This is needed only once per test profile.":
         "Zertifikat konnte nicht automatisch installiert werden. Auf der geöffneten Seite mitm.it das "
         "Firefox-Zertifikat herunterladen und 'Websites identifizieren' bestätigen. Das ist pro Testprofil nur einmal nötig.",
+    "Snap browser detected: the test profile is stored in {path} (snaps can't read hidden folders).":
+        "Snap-Browser erkannt: Das Testprofil liegt in {path} (Snaps können keine versteckten Ordner lesen).",
     "Certificate accepted in the test profile via SPKI pinning": "Zertifikat per SPKI-Pinning im Testprofil akzeptiert",
     # ---------- CDP / throttling ----------
     "No Chromium with DevTools port {port} reachable. Start the test browser via PostScope (Chromium/Chrome/Edge, Settings → Browser).":

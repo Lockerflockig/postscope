@@ -48,8 +48,8 @@ Debugging- und Analyse-Tool für HTTP-Verkehr eines Test-Browsers: gezielt mitle
 - [ ] Test unter Windows (Build ✓, Sidecar-Start ✓, Capture ✓; Edge/Firefox-Start, Pfade offen)
 - [x] „Download“ in der Tauri-App: nativer Speichern-Dialog (dialog-Plugin, Befehl `save_file`, Binärdaten per IPC)
 - [x] Text-Bodies im Diff zeilenweise (LCS, Zeilennummern, „nur Änderungen“ mit ±2 Zeilen Kontext)
-- [ ] Snap-Browser (Ubuntu) können Profile in versteckten Ordnern (`~/.local/...`) nicht lesen → Hinweis in UI oder Profil-Standardpfad außerhalb von Dot-Ordnern
-- [ ] Favicon / Fenster-Icon prüfen
+- [x] Snap-Browser (Ubuntu): Profil automatisch in `~/snap/<name>/common/postscope-profile-<art>` (erkennt /snap/…-Pfade und die Wrapper-Skripte in /usr/bin), Hinweis beim Start
+- [x] Favicon für Browser-/Headless-Modus (`public/favicon.png`); Fenster-/Installer-Icons waren schon eigene
 
 ## WebSocket-Mitschnitt ✅
 
