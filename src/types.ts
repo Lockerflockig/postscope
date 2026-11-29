@@ -107,7 +107,7 @@ export interface HistoryEntry {
   session_name: string;
 }
 
-export type RuleAction = "intercept" | "block" | "respond" | "delay" | "bandwidth" | "fail" | "truncate";
+export type RuleAction = "intercept" | "block" | "respond" | "delay" | "bandwidth" | "fail" | "drop_response" | "truncate";
 export type RulePhase = "request" | "response";
 
 export interface Rule {

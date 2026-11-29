@@ -19,7 +19,7 @@ from .config import Config
 from .intercept import Interceptor
 from .store import Store
 
-ACTIONS = ("intercept", "block", "respond", "delay", "bandwidth", "fail", "truncate")
+ACTIONS = ("intercept", "block", "respond", "delay", "bandwidth", "fail", "drop_response", "truncate")
 PHASES = ("request", "response")
 
 DEFAULT_PARAMS: dict[str, dict[str, Any]] = {
@@ -36,11 +36,14 @@ DEFAULT_PARAMS: dict[str, dict[str, Any]] = {
     "bandwidth": {"kbs": 50},
     # fail a percentage of requests: drop the connection or answer with a status code
     "fail": {"percent": 50, "mode": "kill", "status": 503},
+    # the server gets and processes the request, its response never reaches the browser:
+    # "kill" = connection error right away, "hang" = no answer until hang_s, then disconnect
+    "drop_response": {"percent": 100, "mode": "kill", "hang_s": 120},
     # cut the response body after N bytes or to N percent
     "truncate": {"mode": "percent", "value": 50},
 }
 # Phase is fixed for most actions
-FIXED_PHASE = {"block": "request", "respond": "request", "fail": "request", "truncate": "response"}
+FIXED_PHASE = {"block": "request", "respond": "request", "fail": "request", "drop_response": "response", "truncate": "response"}
 
 
 def normalize_rule(data: dict) -> dict:
@@ -175,6 +178,17 @@ class Rules:
                 ms = max(0, float(p.get("ms", 0)) + random.uniform(0, max(0, float(p.get("jitter_ms", 0)))))
                 _mark(flow, rule, f"+{ms:.0f} ms")
                 await asyncio.sleep(ms / 1000)
+            elif a == "drop_response":
+                if random.uniform(0, 100) >= float(p.get("percent", 100)):
+                    continue
+                if p.get("mode") == "hang":
+                    hang = max(0.0, float(p.get("hang_s", 120)))
+                    _mark(flow, rule, f"Antwort zurückgehalten, nach {hang:.0f} s getrennt")
+                    await asyncio.sleep(hang)
+                else:
+                    _mark(flow, rule, "Antwort verworfen, Verbindung getrennt")
+                flow.kill()
+                return
             elif a == "truncate":
                 content = flow.response.get_content(strict=False) or b""
                 value = float(p.get("value", 0))

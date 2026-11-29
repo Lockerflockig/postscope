@@ -68,6 +68,7 @@ Debugging- und Analyse-Tool für HTTP-Verkehr eines Test-Browsers: gezielt mitle
 - [x] Intercept Response: ebenso (Status, Reason, Header, Body)
 - [x] Block: Verbindung trennen oder eigene Antwort (Status, Header, Body)
 - [x] Response abschneiden: nach N Bytes oder X % (Content-Length passend; „abgebrochene Übertragung“ braucht Streaming → später)
+- [x] Antwort verwerfen: Server verarbeitet den Request, Browser bekommt keine Antwort (sofort trennen oder hängen lassen bis Timeout, Anteil %)
 - [x] Verzögerung (fest + zufällig, Request oder Response), Ausfallrate (% , trennen oder Status)
 - [x] Bandbreite (Regel): Body wird Größe ÷ Rate zurückgehalten, dann am Stück geliefert (Upload/Download). Echtes Streaming im Proxy geht nicht: mitmproxys Stream-Callback ist synchron im gemeinsamen Loop
 - [x] Chromium: Netzwerk-Drosselung über CDP (`--remote-debugging-port`, Standard 9333): Auswahl „Netz: …“ oben (Fast/Slow 3G, offline, eigene Werte), progressiv wie DevTools, neue Tabs werden übernommen

@@ -11,6 +11,7 @@ const ACTIONS: { value: RuleAction; label: string; hint: string }[] = [
   { value: "delay", label: "Verzögern", hint: "Request vor dem Weiterleiten oder Response vor dem Ausliefern anhalten." },
   { value: "bandwidth", label: "Bandbreite", hint: "Langsame Leitung simulieren: Body wird Größe ÷ Rate zurückgehalten und dann am Stück geliefert. Für echtes, progressives Laden: „Netz: …“ oben (Chromium)." },
   { value: "fail", label: "Ausfallrate", hint: "Ein Teil der Requests schlägt fehl (zufällig)." },
+  { value: "drop_response", label: "Antwort verwerfen", hint: "Der Server bekommt und verarbeitet den Request, seine Antwort kommt aber nie beim Browser an (z. B. POST ohne OK). Sofort trennen oder bis zum Timeout hängen lassen." },
   { value: "truncate", label: "Response kürzen", hint: "Body der Response wird abgeschnitten (Content-Length passt zur gekürzten Länge)." },
 ];
 const DEFAULTS: Record<RuleAction, Record<string, string | number>> = {
@@ -20,6 +21,7 @@ const DEFAULTS: Record<RuleAction, Record<string, string | number>> = {
   delay: { ms: 1000, jitter_ms: 0 },
   bandwidth: { kbs: 50 },
   fail: { percent: 50, mode: "kill", status: 503 },
+  drop_response: { percent: 100, mode: "kill", hang_s: 120 },
   truncate: { mode: "percent", value: 50 },
 };
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
@@ -39,7 +41,7 @@ function setAction(a: RuleAction) {
   if (!editing.value) return;
   editing.value.action = a;
   editing.value.params = { ...DEFAULTS[a] };
-  editing.value.phase = a === "truncate" || a === "bandwidth" ? "response" : "request";
+  editing.value.phase = ["truncate", "bandwidth", "drop_response"].includes(a) ? "response" : "request";
 }
 
 function toggleMethod(m: string) {
@@ -90,6 +92,7 @@ function summary(r: Rule): string {
     delay: `${r.phase === "response" ? "Response" : "Request"} +${p.ms} ms${Number(p.jitter_ms) ? ` (+0–${p.jitter_ms})` : ""}`,
     bandwidth: `${r.phase === "response" ? "Download" : "Upload"} ${p.kbs} KB/s`,
     fail: `${p.percent} % ${p.mode === "status" ? "Status " + p.status : "trennen"}`,
+    drop_response: `${Number(p.percent) < 100 ? p.percent + " % " : ""}Antwort ${p.mode === "hang" ? `hängt ${p.hang_s} s` : "verworfen"}`,
     truncate: p.mode === "percent" ? `auf ${p.value} %` : `nach ${p.value} B`,
   };
   const methods = r.methods.length ? r.methods.join(",") : "alle";
@@ -197,6 +200,19 @@ function summary(r: Rule): string {
           </div>
           <div v-if="editing.params.mode === 'status'" class="field inline">
             <span>Status</span><input v-model.number="editing.params.status" type="number" min="100" max="599" />
+          </div>
+        </template>
+        <template v-else-if="editing.action === 'drop_response'">
+          <div class="field inline"><span>Anteil (%)</span><input v-model.number="editing.params.percent" type="number" min="0" max="100" /></div>
+          <div class="field inline">
+            <span>Art</span>
+            <select v-model="editing.params.mode">
+              <option value="kill">sofort trennen (Verbindungsfehler)</option>
+              <option value="hang">hängen lassen (keine Antwort, Timeout)</option>
+            </select>
+          </div>
+          <div v-if="editing.params.mode === 'hang'" class="field inline">
+            <span>Danach trennen nach (s)</span><input v-model.number="editing.params.hang_s" type="number" min="1" />
           </div>
         </template>
         <template v-else-if="editing.action === 'truncate'">
