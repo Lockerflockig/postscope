@@ -18,6 +18,7 @@ from .config import APP_NAME, VERSION, Config, default_data_dir
 from .intercept import Interceptor
 from .rules import Rules
 from .store import Store
+from .throttle import Throttle
 
 log = logging.getLogger("postscope")
 
@@ -33,6 +34,7 @@ class Core:
         self.hub = Hub()
         self.interceptor = Interceptor(self.hub.broadcast)
         self.rules = Rules(self.store, self.config, self.interceptor)
+        self.throttle = Throttle(lambda: int(self.config["browser"].get("cdp_port") or 0), self.hub.broadcast)
         self.master: DumpMaster | None = None
         self.proxy_running = False
         self.proxy_error: str | None = None

@@ -148,6 +148,8 @@ def launch(settings: dict, data_dir: Path, confdir: Path, proxy_port: int) -> di
     extra = shlex.split(settings.get("extra_args") or "", posix=not IS_WIN)
     start_url = settings.get("start_url") or "about:blank"
     info: dict = {"exe": exe, "profile": str(profile), "kind": kind}
+    # DevTools endpoint for network throttling; Chromium binds it to 127.0.0.1
+    cdp_port = int(settings.get("cdp_port") or 0)
 
     if kind == "firefox":
         (profile / "user.js").write_text(_firefox_prefs(proxy_port), encoding="utf-8")
@@ -172,6 +174,7 @@ def launch(settings: dict, data_dir: Path, confdir: Path, proxy_port: int) -> di
             "--proxy-bypass-list=<-loopback>",
             "--no-first-run",
             "--no-default-browser-check",
+            *([f"--remote-debugging-port={cdp_port}"] if cdp_port else []),
             *extra,
             start_url,
         ]

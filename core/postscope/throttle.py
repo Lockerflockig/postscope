@@ -1,0 +1,168 @@
+"""Network throttling in the Chromium test browser via the DevTools protocol (CDP).
+
+The browser is started with --remote-debugging-port (see browser.py). While throttling is
+active we keep one DevTools connection per page tab open (emulation ends when the session
+closes) and apply Network.emulateNetworkConditions to it. New tabs are picked up by polling.
+Firefox is not supported.
+"""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import itertools
+import json
+import logging
+import urllib.request
+from typing import Awaitable, Callable
+
+from websockets.asyncio.client import ClientConnection, connect
+
+log = logging.getLogger("postscope.throttle")
+Broadcast = Callable[[dict], Awaitable[None]]
+
+# Same values as Chrome DevTools' presets (throughput in bytes/s)
+PRESETS: dict[str, dict] = {
+    "offline": {"offline": True, "latency": 0, "downloadThroughput": 0, "uploadThroughput": 0},
+    "slow3g": {"offline": False, "latency": 2000, "downloadThroughput": 50 * 1024, "uploadThroughput": 50 * 1024},
+    "fast3g": {"offline": False, "latency": 562.5, "downloadThroughput": 180 * 1024, "uploadThroughput": 84 * 1024},
+}
+NONE = {"offline": False, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1}
+POLL_S = 1.5
+
+
+def custom_conditions(c: dict) -> dict:
+    kbs = lambda v: int(float(v) * 1024) if float(v) > 0 else -1  # noqa: E731 - 0 = unlimited
+    return {
+        "offline": False,
+        "latency": max(0.0, float(c.get("latency_ms", 0))),
+        "downloadThroughput": kbs(c.get("down_kbs", 0)),
+        "uploadThroughput": kbs(c.get("up_kbs", 0)),
+    }
+
+
+class _Tab:
+    def __init__(self, ws: ClientConnection):
+        self.ws = ws
+        self.ids = itertools.count(1)
+        self.waiting: dict[int, asyncio.Future] = {}
+        self.reader = asyncio.create_task(self._drain())
+
+    async def _drain(self) -> None:
+        # Network.enable produces events: drop them, only resolve replies to our commands
+        with contextlib.suppress(Exception):
+            async for raw in self.ws:
+                msg = json.loads(raw)
+                fut = self.waiting.pop(msg.get("id"), None)
+                if fut and not fut.done():
+                    fut.set_result(msg)
+
+    async def send(self, method: str, params: dict | None = None, timeout: float = 3) -> dict:
+        """Send a command and wait for Chrome's reply (raises on CDP error)."""
+        mid = next(self.ids)
+        fut = asyncio.get_running_loop().create_future()
+        self.waiting[mid] = fut
+        await self.ws.send(json.dumps({"id": mid, "method": method, "params": params or {}}))
+        reply = await asyncio.wait_for(fut, timeout)
+        if "error" in reply:
+            raise RuntimeError(f"{method}: {reply['error'].get('message')}")
+        return reply
+
+    async def close(self) -> None:
+        self.reader.cancel()
+        with contextlib.suppress(Exception):
+            await self.ws.close()
+
+
+class Throttle:
+    def __init__(self, port_getter: Callable[[], int], broadcast: Broadcast | None = None):
+        self.port_getter = port_getter
+        self.broadcast = broadcast
+        self.preset = "off"
+        self.conditions: dict | None = None
+        self.tabs: dict[str, _Tab] = {}
+        self.error: str | None = None
+        self._task: asyncio.Task | None = None
+        # _sync runs from set() and from the poll loop: never attach twice to the same tab
+        self._lock = asyncio.Lock()
+
+    def status(self) -> dict:
+        return {"preset": self.preset, "conditions": self.conditions, "tabs": len(self.tabs), "error": self.error}
+
+    async def _changed(self) -> None:
+        if self.broadcast:
+            await self.broadcast({"type": "throttle", "throttle": self.status()})
+
+    async def set(self, preset: str, conditions: dict | None) -> dict:
+        self.preset = preset
+        self.conditions = conditions
+        if conditions is None:
+            if self._task:
+                self._task.cancel()
+                self._task = None
+            async with self._lock:
+                tabs = list(self.tabs.values())
+                self.tabs.clear()
+            for tab in tabs:
+                try:
+                    await tab.send("Network.emulateNetworkConditions", NONE)
+                    await tab.send("Network.disable")
+                except Exception as e:  # noqa: BLE001
+                    log.warning("CDP reset failed: %s", e)
+                await tab.close()
+            self.error = None
+        else:
+            for tab in list(self.tabs.values()):
+                with contextlib.suppress(Exception):
+                    await tab.send("Network.emulateNetworkConditions", conditions)
+            if not self._task or self._task.done():
+                self._task = asyncio.create_task(self._loop())
+            await self._sync()
+        await self._changed()
+        return self.status()
+
+    def _targets(self) -> list[dict]:
+        port = self.port_getter()
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # never via a proxy
+        with opener.open(f"http://127.0.0.1:{port}/json/list", timeout=2) as r:
+            return json.loads(r.read())
+
+    async def _sync(self) -> None:
+        async with self._lock:
+            await self._sync_locked()
+
+    async def _sync_locked(self) -> None:
+        """Attach to new page tabs, forget closed ones."""
+        try:
+            targets = await asyncio.to_thread(self._targets)
+            self.error = None
+        except Exception:  # noqa: BLE001
+            self.error = (
+                f"Kein Chromium mit Debug-Port {self.port_getter()} erreichbar. Browser über PostScope starten "
+                "(Chromium/Chrome/Edge). Firefox wird nicht unterstützt."
+            )
+            targets = []
+        pages = {t["id"]: t for t in targets if t.get("type") == "page" and t.get("webSocketDebuggerUrl")}
+        for tid in list(self.tabs):
+            if tid not in pages or self.tabs[tid].reader.done():
+                await self.tabs.pop(tid).close()
+        for tid, t in pages.items():
+            if tid in self.tabs or self.conditions is None:
+                continue
+            try:
+                ws = await connect(t["webSocketDebuggerUrl"], max_size=None, proxy=None, open_timeout=3)
+                tab = _Tab(ws)
+                await tab.send("Network.enable")
+                await tab.send("Network.emulateNetworkConditions", self.conditions)
+                self.tabs[tid] = tab
+            except Exception as e:  # noqa: BLE001
+                log.warning("CDP attach failed for %s: %s", t.get("url"), e)
+
+    async def _loop(self) -> None:
+        last = None
+        while self.conditions is not None:
+            await self._sync()
+            now = (len(self.tabs), self.error)
+            if now != last:
+                last = now
+                await self._changed()
+            await asyncio.sleep(POLL_S)

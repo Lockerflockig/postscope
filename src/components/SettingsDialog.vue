@@ -116,6 +116,22 @@ async function save() {
           <span>Startseite</span>
           <input v-model="s.browser.start_url" />
         </div>
+        <template v-if="s.browser.kind === 'chromium'">
+          <div class="field inline">
+            <span>DevTools-Port (Drosselung)</span>
+            <input v-model.number="s.browser.cdp_port" type="number" min="0" max="65535" />
+          </div>
+          <small class="dim">Für „Netz: …“ oben. Nur 127.0.0.1, 0 = aus. Wirkt ab dem nächsten Browser-Start.</small>
+          <div class="field inline">
+            <span>Eigene Drosselung: Latenz (ms)</span>
+            <input v-model.number="s.throttle.latency_ms" type="number" min="0" />
+          </div>
+          <div class="field inline">
+            <span>Download / Upload (KB/s, 0 = unbegrenzt)</span>
+            <input v-model.number="s.throttle.down_kbs" type="number" min="0" />
+            <input v-model.number="s.throttle.up_kbs" type="number" min="0" />
+          </div>
+        </template>
       </fieldset>
 
       <fieldset>

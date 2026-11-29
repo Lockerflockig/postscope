@@ -19,7 +19,7 @@ from .config import Config
 from .intercept import Interceptor
 from .store import Store
 
-ACTIONS = ("intercept", "block", "respond", "delay", "fail", "truncate")
+ACTIONS = ("intercept", "block", "respond", "delay", "bandwidth", "fail", "truncate")
 PHASES = ("request", "response")
 
 DEFAULT_PARAMS: dict[str, dict[str, Any]] = {
@@ -31,6 +31,9 @@ DEFAULT_PARAMS: dict[str, dict[str, Any]] = {
     "respond": {"status": 200, "headers": "Content-Type: application/json", "body": "{}"},
     # wait before forwarding the request (phase request) or the response (phase response)
     "delay": {"ms": 1000, "jitter_ms": 0},
+    # simulate a slow line: hold the body for size / rate (upload = phase request, download = response).
+    # Delivered in one piece at the end (no progressive loading; for that use Chromium throttling)
+    "bandwidth": {"kbs": 50},
     # fail a percentage of requests: drop the connection or answer with a status code
     "fail": {"percent": 50, "mode": "kill", "status": 503},
     # cut the response body after N bytes or to N percent
@@ -84,6 +87,11 @@ def _mark(flow: http.HTTPFlow, rule: dict, detail: str = "") -> None:
     applied.append(rule["name"] + (f" ({detail})" if detail else ""))
 
 
+def _transfer_delay(size: int, kbs: float) -> float:
+    """Seconds a body of `size` bytes takes at `kbs` KB/s."""
+    return size / (kbs * 1024) if kbs > 0 else 0.0
+
+
 _DECISION_TEXT = {"resume": "freigegeben", "edited": "bearbeitet", "drop": "verworfen", "timeout": "Timeout, unverändert"}
 
 
@@ -120,6 +128,11 @@ class Rules:
             if a == "intercept":
                 if await self._intercept(flow, "request", rule):
                     return
+            elif a == "bandwidth":
+                size = len(flow.request.raw_content or b"")
+                s = _transfer_delay(size, float(p.get("kbs", 0)))
+                _mark(flow, rule, f"Upload {size} B @ {p.get('kbs')} KB/s = +{s * 1000:.0f} ms")
+                await asyncio.sleep(s)
             elif a == "delay":
                 ms = max(0, float(p.get("ms", 0)) + random.uniform(0, max(0, float(p.get("jitter_ms", 0)))))
                 _mark(flow, rule, f"+{ms:.0f} ms")
@@ -153,6 +166,11 @@ class Rules:
             if a == "intercept":
                 if await self._intercept(flow, "response", rule):
                     return
+            elif a == "bandwidth":
+                size = len(flow.response.raw_content or b"")
+                s = _transfer_delay(size, float(p.get("kbs", 0)))
+                _mark(flow, rule, f"Download {size} B @ {p.get('kbs')} KB/s = +{s * 1000:.0f} ms")
+                await asyncio.sleep(s)
             elif a == "delay":
                 ms = max(0, float(p.get("ms", 0)) + random.uniform(0, max(0, float(p.get("jitter_ms", 0)))))
                 _mark(flow, rule, f"+{ms:.0f} ms")

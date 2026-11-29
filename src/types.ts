@@ -78,7 +78,8 @@ export interface Settings {
     ws_skip_ping: boolean;
     max_body_bytes: number;
   };
-  browser: { kind: "chromium" | "firefox"; path: string; profile_dir: string; extra_args: string; start_url: string };
+  browser: { kind: "chromium" | "firefox"; path: string; profile_dir: string; extra_args: string; start_url: string; cdp_port: number };
+  throttle: { latency_ms: number; down_kbs: number; up_kbs: number };
   intercept_timeout_s: number;
   repeat: { highlight: boolean; ignore_timestamps: boolean; ignore_keys: string[] };
   ui: { mask_headers: boolean; mask_list: string[]; tree_expand_depth: number };
@@ -105,7 +106,7 @@ export interface HistoryEntry {
   session_name: string;
 }
 
-export type RuleAction = "intercept" | "block" | "respond" | "delay" | "fail" | "truncate";
+export type RuleAction = "intercept" | "block" | "respond" | "delay" | "bandwidth" | "fail" | "truncate";
 export type RulePhase = "request" | "response";
 
 export interface Rule {
@@ -135,4 +136,12 @@ export interface Intercept {
   body: string | null; // null = binary, not editable
   binary: boolean;
   size: number;
+}
+
+/** Network throttling of the Chromium test browser (CDP). */
+export interface ThrottleStatus {
+  preset: "off" | "offline" | "slow3g" | "fast3g" | "custom";
+  conditions: { offline: boolean; latency: number; downloadThroughput: number; uploadThroughput: number } | null;
+  tabs: number; // controlled browser tabs
+  error: string | null;
 }

@@ -1,6 +1,6 @@
 import { computed, reactive } from "vue";
 import { api, connectWs } from "./api";
-import type { FlowSummary, Intercept, Rule, Session, Settings, Status } from "./types";
+import type { FlowSummary, Intercept, Rule, Session, Settings, Status, ThrottleStatus } from "./types";
 
 interface Toast {
   id: number;
@@ -28,6 +28,7 @@ export const state = reactive({
   showRules: false,
   rules: [] as Rule[],
   intercepts: [] as Intercept[],
+  throttle: { preset: "off", conditions: null, tabs: 0, error: null } as ThrottleStatus,
   showIntercepts: false,
   toasts: [] as Toast[],
 });
@@ -69,6 +70,10 @@ function setIntercepts(items: Intercept[]): void {
 
 export async function loadIntercepts(): Promise<void> {
   setIntercepts((await api.get<{ intercepts: Intercept[] }>("/api/intercepts")).intercepts);
+}
+
+export async function loadThrottle(): Promise<void> {
+  state.throttle = await api.get<ThrottleStatus>("/api/throttle");
 }
 
 export async function loadRules(): Promise<void> {
@@ -117,6 +122,7 @@ export function startLive(): void {
       else if (msg.type === "flows_changed") await run(loadFlows);
       else if (msg.type === "rules") state.rules = msg.rules;
       else if (msg.type === "intercepts") setIntercepts(msg.intercepts);
+      else if (msg.type === "throttle") state.throttle = msg.throttle;
     },
     async (open) => {
       const wasClosed = !state.wsOpen;

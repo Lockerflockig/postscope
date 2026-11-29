@@ -9,6 +9,7 @@ const ACTIONS: { value: RuleAction; label: string; hint: string }[] = [
   { value: "block", label: "Blockieren", hint: "Verbindung trennen, der Browser sieht einen Netzwerkfehler. Der Server bekommt den Request nicht." },
   { value: "respond", label: "Eigene Antwort", hint: "Antwort direkt aus PostScope, der Server bekommt den Request nicht." },
   { value: "delay", label: "Verzögern", hint: "Request vor dem Weiterleiten oder Response vor dem Ausliefern anhalten." },
+  { value: "bandwidth", label: "Bandbreite", hint: "Langsame Leitung simulieren: Body wird Größe ÷ Rate zurückgehalten und dann am Stück geliefert. Für echtes, progressives Laden: „Netz: …“ oben (Chromium)." },
   { value: "fail", label: "Ausfallrate", hint: "Ein Teil der Requests schlägt fehl (zufällig)." },
   { value: "truncate", label: "Response kürzen", hint: "Body der Response wird abgeschnitten (Content-Length passt zur gekürzten Länge)." },
 ];
@@ -17,6 +18,7 @@ const DEFAULTS: Record<RuleAction, Record<string, string | number>> = {
   block: {},
   respond: { status: 200, headers: "Content-Type: application/json", body: "{}" },
   delay: { ms: 1000, jitter_ms: 0 },
+  bandwidth: { kbs: 50 },
   fail: { percent: 50, mode: "kill", status: 503 },
   truncate: { mode: "percent", value: 50 },
 };
@@ -37,7 +39,7 @@ function setAction(a: RuleAction) {
   if (!editing.value) return;
   editing.value.action = a;
   editing.value.params = { ...DEFAULTS[a] };
-  editing.value.phase = a === "truncate" ? "response" : "request";
+  editing.value.phase = a === "truncate" || a === "bandwidth" ? "response" : "request";
 }
 
 function toggleMethod(m: string) {
@@ -86,6 +88,7 @@ function summary(r: Rule): string {
     block: "Verbindung trennen",
     respond: `Antwort ${p.status}`,
     delay: `${r.phase === "response" ? "Response" : "Request"} +${p.ms} ms${Number(p.jitter_ms) ? ` (+0–${p.jitter_ms})` : ""}`,
+    bandwidth: `${r.phase === "response" ? "Download" : "Upload"} ${p.kbs} KB/s`,
     fail: `${p.percent} % ${p.mode === "status" ? "Status " + p.status : "trennen"}`,
     truncate: p.mode === "percent" ? `auf ${p.value} %` : `nach ${p.value} B`,
   };
@@ -172,6 +175,16 @@ function summary(r: Rule): string {
           </div>
           <div class="field inline"><span>Verzögerung (ms)</span><input v-model.number="editing.params.ms" type="number" min="0" /></div>
           <div class="field inline"><span>+ zufällig bis (ms)</span><input v-model.number="editing.params.jitter_ms" type="number" min="0" /></div>
+        </template>
+        <template v-else-if="editing.action === 'bandwidth'">
+          <div class="field inline">
+            <span>Richtung</span>
+            <select v-model="editing.phase">
+              <option value="response">Download (Response)</option>
+              <option value="request">Upload (Request)</option>
+            </select>
+          </div>
+          <div class="field inline"><span>Rate (KB/s)</span><input v-model.number="editing.params.kbs" type="number" min="1" /></div>
         </template>
         <template v-else-if="editing.action === 'fail'">
           <div class="field inline"><span>Anteil (%)</span><input v-model.number="editing.params.percent" type="number" min="0" max="100" /></div>

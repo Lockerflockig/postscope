@@ -36,7 +36,11 @@ DEFAULTS: dict[str, Any] = {
         "profile_dir": "",  # empty = <data_dir>/profiles/<kind>
         "extra_args": "",
         "start_url": "about:blank",
+        # Chromium: DevTools port for network throttling (127.0.0.1 only). 0 = off
+        "cdp_port": 9333,
     },
+    # "Eigene" network throttling preset (Chromium via CDP); 0 = unlimited
+    "throttle": {"latency_ms": 300, "down_kbs": 100, "up_kbs": 50},
     # Repeated requests: same endpoint + same body/query as the previous request
     "repeat": {
         "highlight": True,

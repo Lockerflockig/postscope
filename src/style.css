@@ -236,3 +236,5 @@ legend { color: var(--accent); padding: 0 4px; }
 .ic-bodyfield { flex: 1; }
 .ic-bodyfield textarea { flex: 1; min-height: 160px; }
 .topbar button.held { border-color: var(--warn); background: var(--chg-bg); color: var(--warn); }
+.topbar select.throttle.on { border-color: var(--warn); color: var(--warn); }
+.topbar select.throttle.err { border-color: var(--err); color: var(--err); }

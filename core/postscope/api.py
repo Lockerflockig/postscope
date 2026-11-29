@@ -16,6 +16,7 @@ from . import browser
 from .bodies import body_view
 from .config import APP_NAME, VERSION
 from .rules import DEFAULT_PARAMS, FIXED_PHASE, normalize_rule
+from .throttle import PRESETS, custom_conditions
 
 if TYPE_CHECKING:
     from .main import Core
@@ -109,6 +110,8 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
         core.apply_runtime_options()
         if cfg["api_port"] != old_api:
             notes.append("API-Port wird nach Neustart der App aktiv")
+        if core.throttle.preset == "custom":
+            await core.throttle.set("custom", custom_conditions(cfg["throttle"]))
         refreshed = store.refresh_fingerprints(cfg["repeat"])
         await core.hub.broadcast({"type": "settings", "settings": cfg.values})
         if refreshed:
@@ -258,6 +261,24 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
         if not core.interceptor.decide(pid, decision, payload.get("edits")):
             raise HTTPException(404, "Nicht mehr angehalten (Timeout oder bereits entschieden)")
         return {"ok": True}
+
+    # ---------- network throttling (Chromium via CDP) ----------
+    @app.get("/api/throttle")
+    def get_throttle() -> dict:
+        return core.throttle.status()
+
+    @app.put("/api/throttle")
+    async def put_throttle(payload: dict = Body(...)) -> dict:
+        preset = payload.get("preset", "off")
+        if preset == "off":
+            conditions = None
+        elif preset == "custom":
+            conditions = custom_conditions(cfg["throttle"])
+        elif preset in PRESETS:
+            conditions = PRESETS[preset]
+        else:
+            raise HTTPException(400, f"Unbekanntes Profil: {preset}")
+        return await core.throttle.set(preset, conditions)
 
     # ---------- browser ----------
     @app.get("/api/browser/detect")

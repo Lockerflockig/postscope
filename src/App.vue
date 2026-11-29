@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { initApi, waitForCore } from "./api";
-import { closeDialog, dialog, loadIntercepts, loadRules, loadSessions, loadSettings, loadStatus, startLive, state } from "./state";
+import { closeDialog, dialog, loadIntercepts, loadRules, loadThrottle, loadSessions, loadSettings, loadStatus, startLive, state } from "./state";
 import RulesDialog from "./components/RulesDialog.vue";
 import InterceptPanel from "./components/InterceptPanel.vue";
 import TopBar from "./components/TopBar.vue";
@@ -78,6 +78,7 @@ onMounted(async () => {
     await loadSessions();
     await loadRules();
     await loadIntercepts();
+    await loadThrottle();
     state.ready = true;
     startLive();
   } catch (e) {

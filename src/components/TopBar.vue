@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import { api } from "../api";
 import { askConfirm, askText, loadFlows, loadSessions, run, state, toast, viewSession } from "../state";
+import type { ThrottleStatus } from "../types";
 
 const viewingCurrent = computed(() => state.viewSessionId === state.currentSessionId);
 const activeRules = computed(() => state.rules.filter((r) => r.enabled).length);
@@ -44,6 +45,25 @@ async function deleteSession() {
 async function toggleCapture() {
   const r = await run(() => api.post<{ enabled: boolean }>("/api/capture/toggle"));
   if (r && state.settings) state.settings.capture.enabled = r.enabled;
+}
+
+const customLabel = computed(() => {
+  const t = state.settings?.throttle;
+  return t ? `${t.latency_ms} ms, ↓${t.down_kbs || "∞"} ↑${t.up_kbs || "∞"} KB/s` : "";
+});
+const throttleTitle = computed(() => {
+  const t = state.throttle;
+  if (t.error) return t.error;
+  if (t.preset === "off") return "Netzwerk-Drosselung im Chromium-Testbrowser (über DevTools). Wirkt progressiv wie in den DevTools.";
+  return `Drosselung aktiv in ${t.tabs} Tab(s)`;
+});
+
+async function setThrottle(preset: string) {
+  const r = await run(() => api.put<ThrottleStatus>("/api/throttle", { preset }));
+  if (r) {
+    state.throttle = r;
+    if (r.error) toast(r.error, "error", 10000);
+  }
 }
 
 async function launchBrowser() {
@@ -89,6 +109,14 @@ function fmtSession(id: number, name: string, count: number) {
         {{ state.settings?.capture.enabled ? "● Aufnahme" : "❚❚ Pausiert" }}
       </button>
       <button @click="launchBrowser">Browser starten</button>
+      <select v-if="state.settings?.browser.kind === 'chromium'" class="throttle" :class="{ on: state.throttle.preset !== 'off', err: !!state.throttle.error }"
+        :value="state.throttle.preset" :title="throttleTitle" @change="setThrottle(($event.target as HTMLSelectElement).value)">
+        <option value="off">Netz: normal</option>
+        <option value="fast3g">Netz: Fast 3G</option>
+        <option value="slow3g">Netz: Slow 3G</option>
+        <option value="offline">Netz: offline</option>
+        <option value="custom">Netz: eigene ({{ customLabel }})</option>
+      </select>
       <button v-if="state.intercepts.length" class="held" title="Angehaltene Requests/Responses bearbeiten" @click="state.showIntercepts = true">⏸ {{ state.intercepts.length }} angehalten</button>
       <button title="Regeln: blockieren, eigene Antwort, verzögern, Ausfälle, kürzen" :class="{ on: activeRules }" @click="state.showRules = true">Regeln{{ activeRules ? ` (${activeRules})` : "" }}</button>
       <button title="Einstellungen" @click="state.showSettings = true">⚙</button>

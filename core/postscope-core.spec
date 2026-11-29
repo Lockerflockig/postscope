@@ -9,6 +9,7 @@ for pkg in ("mitmproxy", "mitmproxy_rs"):
     datas += d; binaries += b; hiddenimports += h
 hiddenimports += collect_submodules("uvicorn")
 hiddenimports += ["websockets", "httptools", "h11"]
+hiddenimports += collect_submodules("websockets")  # CDP client (throttle.py)
 
 ui_dir = os.path.abspath(os.path.join(SPECPATH, "..", "dist"))
 if os.path.isfile(os.path.join(ui_dir, "index.html")):

@@ -38,6 +38,7 @@ Vue-UI (src/)                       spricht nur HTTP/WS mit dem Kern
 | `core/postscope/ws.py` | WebSocket: Nachrichtenart (`type`/`event`/…, socket.io), Ping-Erkennung. Hook `websocket_message` in capture.py speichert jede Nachricht als Flow mit `kind='ws'`, `ws_conn`, Methode `WS↑`/`WS↓`, Endpunkt `WS↑ host/pfad · <art>` |
 | `core/postscope/rules.py` | Regel-Engine: mitmproxy-Addon **vor** Capture; Aktionen block/respond/delay/fail/truncate; gefeuerte Regeln in `flow.metadata["postscope_rules"]` → Spalte `flows.rules` |
 | `core/postscope/intercept.py` | Intercept: `Interceptor.hold()` wartet **im** Hook des Rules-Addons auf ein asyncio.Event (nicht mitmproxys `flow.intercept()`), damit Capture danach die bearbeitete Version sieht; Original in `flow.metadata["postscope_original"]` → Spalte `flows.original`. Capture filtert bearbeitete Requests nach dem Original |
+| `core/postscope/throttle.py` | Netzwerk-Drosselung Chromium über CDP: pro Tab eine offene DevTools-Verbindung (Emulation endet beim Schließen), Polling für neue Tabs, `asyncio.Lock` gegen Doppel-Attach |
 | `core/postscope/bodies.py` | Body → `{kind: json|form|multipart|text|image|binary|empty|not_stored|pending, ...}` |
 | `core/postscope/browser.py` | Browser-Erkennung pro OS, Start mit Testprofil, SPKI-Hash, Firefox user.js + certutil |
 | `core/postscope/api.py` | REST + WS, Hub für Broadcasts |
@@ -48,7 +49,7 @@ Vue-UI (src/)                       spricht nur HTTP/WS mit dem Kern
 | `src/components/` | TopBar, EndpointList, FlowList, FlowDetail, BodyView, JsonNode, ValueView, DiffView, DiffNode, HeadersTable, SettingsDialog, RulesDialog, InterceptPanel |
 
 ## API (Kern)
-`GET /api/status` · `GET|PUT /api/settings` · `POST /api/capture/toggle` · `GET|POST /api/sessions` · `POST /api/sessions/{id}/activate` · `PATCH|DELETE /api/sessions/{id}` · `DELETE /api/sessions/{id}/flows` · `GET /api/flows?session_id=` · `GET /api/flows/{id}` · `GET /api/flows/{id}/history` · `GET /api/flows/{id}/raw/{request|response}` · `GET /api/browser/detect` · `POST /api/browser/launch` · `GET|POST /api/rules` · `PUT|DELETE /api/rules/{id}` · `POST /api/rules/order` · `GET /api/intercepts` · `POST /api/intercepts/{id}` (`{decision: resume|drop, edits}`) · `POST /api/intercepts/release-all` · `GET /api/ca.pem` · `WS /ws` (Nachrichten: `flow`, `sessions`, `settings`, `flows_changed`, `rules`, `intercepts`)
+`GET /api/status` · `GET|PUT /api/settings` · `POST /api/capture/toggle` · `GET|POST /api/sessions` · `POST /api/sessions/{id}/activate` · `PATCH|DELETE /api/sessions/{id}` · `DELETE /api/sessions/{id}/flows` · `GET /api/flows?session_id=` · `GET /api/flows/{id}` · `GET /api/flows/{id}/history` · `GET /api/flows/{id}/raw/{request|response}` · `GET /api/browser/detect` · `POST /api/browser/launch` · `GET|POST /api/rules` · `PUT|DELETE /api/rules/{id}` · `POST /api/rules/order` · `GET /api/intercepts` · `POST /api/intercepts/{id}` (`{decision: resume|drop, edits}`) · `POST /api/intercepts/release-all` · `GET|PUT /api/throttle` (`{preset: off|offline|slow3g|fast3g|custom}`) · `GET /api/ca.pem` · `WS /ws` (Nachrichten: `flow`, `sessions`, `settings`, `flows_changed`, `rules`, `intercepts`, `throttle`)
 
 ## Befehle
 ```bash
@@ -68,3 +69,4 @@ npm run typecheck                                 # vue-tsc
 - Tauri-Sidecar-Namen brauchen das Target-Triple: `src-tauri/binaries/postscope-core-<triple>[.exe]` (machen die Build-Skripte).
 - Testen mit curl: Umgebungs-`NO_PROXY` kann 127.0.0.1 ausnehmen → `curl --noproxy '' -x http://127.0.0.1:8080 ...`.
 - Tauri-Versionen: Rust-Crate `tauri` und npm `@tauri-apps/api` müssen gleiche Minor-Version haben (Build bricht sonst ab). Die 2.x-Plugins (dialog, shell) halten `tauri` derzeit auf 2.12 → `@tauri-apps/api` ist auf `~2.12` gepinnt. Beim Hochziehen beide zusammen ändern.
+- CDP-Drosselung braucht einen über PostScope gestarteten Chromium (Debug-Port). Ein vorher ohne Port gestarteter Testbrowser muss neu gestartet werden.

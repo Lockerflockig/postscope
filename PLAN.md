@@ -69,8 +69,9 @@ Debugging- und Analyse-Tool für HTTP-Verkehr eines Test-Browsers: gezielt mitle
 - [x] Block: Verbindung trennen oder eigene Antwort (Status, Header, Body)
 - [x] Response abschneiden: nach N Bytes oder X % (Content-Length passend; „abgebrochene Übertragung“ braucht Streaming → später)
 - [x] Verzögerung (fest + zufällig, Request oder Response), Ausfallrate (% , trennen oder Status)
-- [ ] Bandbreitenlimit (Streaming im Proxy)
-- [ ] Chromium: Netzwerk-Drosselung über CDP (Remote-Debugging-Port beim Start)
+- [x] Bandbreite (Regel): Body wird Größe ÷ Rate zurückgehalten, dann am Stück geliefert (Upload/Download). Echtes Streaming im Proxy geht nicht: mitmproxys Stream-Callback ist synchron im gemeinsamen Loop
+- [x] Chromium: Netzwerk-Drosselung über CDP (`--remote-debugging-port`, Standard 9333): Auswahl „Netz: …“ oben (Fast/Slow 3G, offline, eigene Werte), progressiv wie DevTools, neue Tabs werden übernommen
+- [ ] Firefox-Drosselung (kein CDP; ggf. über Regel „Bandbreite“)
 - [x] Anzeige in der Liste (⚑ + Tooltip) und im Detail, welche Regel gegriffen hat (Spalte `flows.rules`)
 - [x] Originalwerte bei Bearbeitung gespeichert (Spalte `flows.original`), Diff-Tab vergleicht standardmäßig mit „Original“
 - [ ] Binäre Bodies im Intercept bearbeiten (derzeit nur durchreichen)
