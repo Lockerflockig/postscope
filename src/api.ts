@@ -20,6 +20,25 @@ export function apiBase(): string {
   return base;
 }
 
+/** POST returning the raw response bytes (exports). */
+async function postBytes(path: string, body: unknown): Promise<Uint8Array> {
+  const res = await fetch(base + path, {
+    method: "POST",
+    headers: { "X-PostScope": "1", "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    let msg = `${res.status} ${res.statusText}`;
+    try {
+      msg = (await res.json()).detail ?? msg;
+    } catch {
+      /* not json */
+    }
+    throw new Error(msg);
+  }
+  return new Uint8Array(await res.arrayBuffer());
+}
+
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = { "X-PostScope": "1" };
   if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -42,6 +61,7 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
 }
 
 export const api = {
+  postBytes,
   get: <T>(p: string) => req<T>("GET", p),
   post: <T>(p: string, b: unknown = {}) => req<T>("POST", p, b),
   put: <T>(p: string, b: unknown) => req<T>("PUT", p, b),

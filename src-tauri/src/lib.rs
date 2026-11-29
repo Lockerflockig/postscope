@@ -46,6 +46,22 @@ fn core_log(state: tauri::State<CoreState>) -> Vec<String> {
     state.log.lock().unwrap().iter().cloned().collect()
 }
 
+/// Intercept editor in its own window (same UI, `?view=intercept`). Focuses it if already open.
+#[tauri::command]
+async fn open_intercept_window(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("intercept") {
+        let _ = w.unminimize();
+        return w.set_focus().map_err(|e| e.to_string());
+    }
+    tauri::WebviewWindowBuilder::new(&app, "intercept", tauri::WebviewUrl::App("index.html?view=intercept".into()))
+        .title("PostScope – Angehalten")
+        .inner_size(1100.0, 800.0)
+        .min_inner_size(600.0, 400.0)
+        .build()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 /// Save bytes from the UI via a native "save as" dialog (download links don't work in the WebView).
 /// Body = raw bytes, header `x-filename` = suggested file name. Returns the path or None if cancelled.
 #[tauri::command]
@@ -124,7 +140,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![api_base, core_log, save_file])
+        .invoke_handler(tauri::generate_handler![api_base, core_log, save_file, open_intercept_window])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 

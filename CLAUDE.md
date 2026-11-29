@@ -11,7 +11,7 @@ Fahrplan und Status: **PLAN.md** (immer aktualisieren, wenn Punkte erledigt werd
 ## Architektur
 
 ```
-Tauri (src-tauri/, Rust)            startet Sidecar, Befehle: api_base, core_log, save_file
+Tauri (src-tauri/, Rust)            startet Sidecar, Befehle: api_base, core_log, save_file, open_intercept_window
   └─ Sidecar postscope-core         PyInstaller-Onefile aus core/
        ├─ mitmproxy DumpMaster      Proxy 127.0.0.1:<proxy_port> (Standard 8080)
        │    └─ Addon Capture        core/postscope/capture.py
@@ -39,6 +39,7 @@ Vue-UI (src/)                       spricht nur HTTP/WS mit dem Kern
 | `core/postscope/rules.py` | Regel-Engine: mitmproxy-Addon **vor** Capture; Aktionen block/respond/delay/fail/truncate; gefeuerte Regeln in `flow.metadata["postscope_rules"]` → Spalte `flows.rules` |
 | `core/postscope/intercept.py` | Intercept: `Interceptor.hold()` wartet **im** Hook des Rules-Addons auf ein asyncio.Event (nicht mitmproxys `flow.intercept()`), damit Capture danach die bearbeitete Version sieht; Original in `flow.metadata["postscope_original"]` → Spalte `flows.original`. Capture filtert bearbeitete Requests nach dem Original |
 | `core/postscope/throttle.py` | Netzwerk-Drosselung Chromium über CDP: pro Tab eine offene DevTools-Verbindung (Emulation endet beim Schließen), Polling für neue Tabs, `asyncio.Lock` gegen Doppel-Attach |
+| `core/postscope/export.py` | Bericht aus Flow-IDs: `collect()` (Maskierung, Diff zum Vorgänger, Kommentare) → `render_html/markdown/json` |
 | `core/postscope/bodies.py` | Body → `{kind: json|form|multipart|text|image|binary|empty|not_stored|pending, ...}` |
 | `core/postscope/browser.py` | Browser-Erkennung pro OS, Start mit Testprofil, SPKI-Hash, Firefox user.js + certutil |
 | `core/postscope/api.py` | REST + WS, Hub für Broadcasts |
@@ -46,10 +47,10 @@ Vue-UI (src/)                       spricht nur HTTP/WS mit dem Kern
 | `src/state.ts` | globaler reaktiver Zustand, WS-Handling, Dialoge (eigene statt window.prompt/confirm) |
 | `src/util/detect.ts` | Timestamp- (s/ms/µs/ns, 2000–2100) und Base64-Bild-Erkennung (Signaturen) |
 | `src/util/diff.ts` | Struktureller Diff (Arrays nach Index) |
-| `src/components/` | TopBar, EndpointList, FlowList, FlowDetail, BodyView, JsonNode, ValueView, DiffView, DiffNode, HeadersTable, SettingsDialog, RulesDialog, InterceptPanel |
+| `src/components/` | TopBar, EndpointList, FlowList, FlowDetail, BodyView, JsonNode, ValueView, DiffView, DiffNode, HeadersTable, SettingsDialog, RulesDialog, InterceptPanel (auch als eigenes Fenster `?view=intercept`), ExportDialog |
 
 ## API (Kern)
-`GET /api/status` · `GET|PUT /api/settings` · `POST /api/capture/toggle` · `GET|POST /api/sessions` · `POST /api/sessions/{id}/activate` · `PATCH|DELETE /api/sessions/{id}` · `DELETE /api/sessions/{id}/flows` · `GET /api/flows?session_id=` · `GET /api/flows/{id}` · `GET /api/flows/{id}/history` · `GET /api/flows/{id}/raw/{request|response}` · `GET /api/browser/detect` · `POST /api/browser/launch` · `GET|POST /api/rules` · `PUT|DELETE /api/rules/{id}` · `POST /api/rules/order` · `GET /api/intercepts` · `POST /api/intercepts/{id}` (`{decision: resume|drop, edits}`) · `POST /api/intercepts/release-all` · `GET|PUT /api/throttle` (`{preset: off|offline|slow3g|fast3g|custom}`) · `GET /api/ca.pem` · `WS /ws` (Nachrichten: `flow`, `sessions`, `settings`, `flows_changed`, `rules`, `intercepts`, `throttle`)
+`GET /api/status` · `GET|PUT /api/settings` · `POST /api/capture/toggle` · `GET|POST /api/sessions` · `POST /api/sessions/{id}/activate` · `PATCH|DELETE /api/sessions/{id}` · `DELETE /api/sessions/{id}/flows` · `GET /api/flows?session_id=` · `GET /api/flows/{id}` · `PATCH /api/flows/{id}` (`{comment}`) · `POST /api/export` (`{flow_ids, format: html|md|json, title, comment, fields, mask}` → Datei) · `GET /api/flows/{id}/history` · `GET /api/flows/{id}/raw/{request|response}` · `GET /api/browser/detect` · `POST /api/browser/launch` · `GET|POST /api/rules` · `PUT|DELETE /api/rules/{id}` · `POST /api/rules/order` · `GET /api/intercepts` · `POST /api/intercepts/{id}` (`{decision: resume|drop, edits}`) · `POST /api/intercepts/release-all` · `GET|PUT /api/throttle` (`{preset: off|offline|slow3g|fast3g|custom}`) · `GET /api/ca.pem` · `WS /ws` (Nachrichten: `flow`, `sessions`, `settings`, `flows_changed`, `rules`, `intercepts`, `throttle`)
 
 ## Befehle
 ```bash

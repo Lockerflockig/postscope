@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { api } from "../api";
 import { run, state } from "../state";
 import type { FlowDetail } from "../types";
@@ -25,6 +25,27 @@ async function load(id: number | null) {
 
 watch(() => state.selectedId, load, { immediate: true });
 const isWs = computed(() => flow.value?.kind === "ws");
+
+// ---------- comment (saved on blur, exported in reports) ----------
+const comment = ref("");
+const editingComment = ref(false);
+watch(flow, (f) => {
+  comment.value = f?.comment ?? "";
+  editingComment.value = false;
+});
+const commentEl = ref<HTMLTextAreaElement | null>(null);
+async function startComment() {
+  editingComment.value = true;
+  await nextTick();
+  commentEl.value?.focus();
+}
+async function saveComment() {
+  const f = flow.value;
+  editingComment.value = false;
+  if (!f || (f.comment ?? "") === comment.value.trim()) return;
+  const r = await run(() => api.patch<{ comment: string | null }>(`/api/flows/${f.id}`, { comment: comment.value }));
+  if (r) f.comment = r.comment;
+}
 // WebSocket messages have no response tab
 watch(isWs, (ws) => {
   if (ws && tab.value === "response") tab.value = "request";
@@ -74,6 +95,11 @@ const url = computed(() => {
             <a class="link" @click="state.selectedId = flow.prev_id">#{{ flow.prev_id }}</a>
           </span>
           <span class="dim" :title="flow.endpoint">{{ flow.endpoint }}</span>
+        </div>
+        <div class="comment-row">
+          <textarea v-if="editingComment || comment" ref="commentEl" v-model="comment" rows="2" class="comment-box"
+            placeholder="Kommentar zu diesem Request (erscheint im Export)" @focus="editingComment = true" @blur="saveComment" />
+          <button v-else class="small" @click="startComment">💬 Kommentar</button>
         </div>
       </div>
       <nav class="tabs">

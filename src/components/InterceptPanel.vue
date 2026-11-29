@@ -3,6 +3,16 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { api } from "../api";
 import { run, state, toast } from "../state";
 import type { Intercept } from "../types";
+import { openInterceptWindow } from "../util/popout";
+
+// standalone = rendered as the whole page of the popout window
+const props = defineProps<{ standalone?: boolean }>();
+const maximized = ref(false);
+
+async function popout() {
+  await run(openInterceptWindow);
+  state.showIntercepts = false;
+}
 
 const selectedId = ref<number | null>(null);
 const now = ref(Date.now() / 1000);
@@ -75,15 +85,20 @@ async function releaseAll() {
 </script>
 
 <template>
-  <div class="modal-bg">
-    <div class="modal intercept">
+  <div :class="props.standalone ? 'ic-standalone' : 'modal-bg'">
+    <div class="intercept" :class="{ modal: !props.standalone, max: maximized && !props.standalone }">
       <div class="ic-head">
         <h2>Angehalten ({{ state.intercepts.length }})</h2>
         <span class="spacer" />
         <button v-if="state.intercepts.length > 1" @click="releaseAll">Alle unverändert freigeben</button>
-        <button title="Fenster schließen, Requests bleiben angehalten" @click="state.showIntercepts = false">Ausblenden</button>
+        <template v-if="!props.standalone">
+          <button :title="maximized ? 'Normale Größe' : 'Ganzes Fenster nutzen'" @click="maximized = !maximized">{{ maximized ? "Verkleinern" : "Maximieren" }}</button>
+          <button title="Editor in eigenem Fenster öffnen (z. B. auf zweitem Monitor)" @click="popout">In eigenem Fenster ↗</button>
+          <button title="Fenster schließen, Requests bleiben angehalten" @click="state.showIntercepts = false">Ausblenden</button>
+        </template>
       </div>
-      <div class="ic-body">
+      <div v-if="!state.intercepts.length" class="empty big">Nichts angehalten. Neue angehaltene Requests/Responses erscheinen hier.</div>
+      <div v-else class="ic-body">
         <div class="ic-list">
           <div v-for="i in state.intercepts" :key="i.id" class="ic-item" :class="{ sel: current?.id === i.id }"
             @click="selectedId = i.id">

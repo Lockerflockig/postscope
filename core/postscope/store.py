@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS rules (
 
 SUMMARY_COLS = (
     "id, session_id, ts, method, scheme, host, port, path, query, endpoint, "
-    "req_ctype, req_size, status, reason, resp_ctype, resp_size, duration_ms, error, prev_id, kind, rules"
+    "req_ctype, req_size, status, reason, resp_ctype, resp_size, duration_ms, error, prev_id, kind, rules, comment"
 )
 
 
@@ -89,6 +89,9 @@ class Store:
         if "rules" not in cols:
             # JSON list of rule names (+ detail) that changed this flow
             self.db.execute("ALTER TABLE flows ADD COLUMN rules TEXT")
+        if "comment" not in cols:
+            # free text note per request (shown in detail view, exported in reports)
+            self.db.execute("ALTER TABLE flows ADD COLUMN comment TEXT")
         if "original" not in cols:
             # JSON {request?: {...}, response?: {...}}: unedited parts of intercepted+edited flows
             self.db.execute("ALTER TABLE flows ADD COLUMN original TEXT")
@@ -130,6 +133,10 @@ class Store:
 
     def order_rules(self, ids: list[int]) -> None:
         self.db.executemany("UPDATE rules SET position=? WHERE id=?", [(i, rid) for i, rid in enumerate(ids)])
+        self.db.commit()
+
+    def set_comment(self, fid: int, comment: str) -> None:
+        self.db.execute("UPDATE flows SET comment=? WHERE id=?", (comment.strip() or None, fid))
         self.db.commit()
 
     def set_flow_meta(self, fid: int, applied: list[str] | None, original: dict | None) -> None:

@@ -1,5 +1,6 @@
 import { computed, reactive } from "vue";
 import { api, connectWs } from "./api";
+import { isInterceptPopout, popoutAlive } from "./util/popout";
 import type { FlowSummary, Intercept, Rule, Session, Settings, Status, ThrottleStatus } from "./types";
 
 interface Toast {
@@ -30,6 +31,7 @@ export const state = reactive({
   intercepts: [] as Intercept[],
   throttle: { preset: "off", conditions: null, tabs: 0, error: null } as ThrottleStatus,
   showIntercepts: false,
+  showExport: false,
   toasts: [] as Toast[],
 });
 
@@ -63,8 +65,8 @@ export async function loadSettings(): Promise<void> {
 function setIntercepts(items: Intercept[]): void {
   const known = new Set(state.intercepts.map((i) => i.id));
   state.intercepts = items;
-  // open the editor when something new is held
-  if (items.some((i) => !known.has(i.id))) state.showIntercepts = true;
+  // open the editor when something new is held, unless it is open in its own window
+  if (items.some((i) => !known.has(i.id)) && !isInterceptPopout && !popoutAlive()) state.showIntercepts = true;
   if (!items.length) state.showIntercepts = false;
 }
 

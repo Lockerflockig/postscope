@@ -59,7 +59,7 @@ Debugging- und Analyse-Tool für HTTP-Verkehr eines Test-Browsers: gezielt mitle
 - [x] Settings: an/aus, Richtung, Ping/Pong/Heartbeat überspringen; Einschließen/Ausschließen gelten für die Socket-URL
 - [x] Speicher: mitmproxy behält nur die letzte Nachricht pro Socket (lange Verbindungen)
 - [ ] Getestet nur mit `ws://` lokal; `wss://` über echten Browser noch prüfen
-- [ ] Später (Phase 2): WS-Nachrichten intercepten/blocken
+- [ ] WS-Nachrichten intercepten/blocken/verzögern → Phase 3
 
 ## Phase 2 – Manipulation + Export
 
@@ -73,17 +73,20 @@ Debugging- und Analyse-Tool für HTTP-Verkehr eines Test-Browsers: gezielt mitle
 - [x] Chromium: Netzwerk-Drosselung über CDP (`--remote-debugging-port`, Standard 9333): Auswahl „Netz: …“ oben (Fast/Slow 3G, offline, eigene Werte), progressiv wie DevTools, neue Tabs werden übernommen
 - [ ] Firefox-Drosselung (kein CDP; ggf. über Regel „Bandbreite“)
 - [x] Anzeige in der Liste (⚑ + Tooltip) und im Detail, welche Regel gegriffen hat (Spalte `flows.rules`)
+- [x] Angehalten-Fenster: Größe ziehbar, Maximieren, „In eigenem Fenster“ (Tauri-Fenster `intercept` bzw. Browser-Popup; Heartbeat in localStorage verhindert Doppel-Dialog)
 - [x] Originalwerte bei Bearbeitung gespeichert (Spalte `flows.original`), Diff-Tab vergleicht standardmäßig mit „Original“
 - [ ] Binäre Bodies im Intercept bearbeiten (derzeit nur durchreichen)
-- [ ] Regeln auch für WebSocket-Nachrichten
 
-**Export-Manager:**
-- [ ] Auswahl: Sessions/Requests, Felder (URL, Header, Bodies, Timings, Diffs)
-- [ ] Kommentare pro Request und pro Bericht
-- [ ] Formate: HTML (eigenständig, Bilder eingebettet), Markdown, JSON; PDF über HTML
-- [ ] Sensible Header beim Export maskieren (Standard an)
+**Export-Manager** ✅ (`core/postscope/export.py`, Dialog „Export“):
+- [x] Auswahl: angezeigte Requests (Filter/Suche), ganze Session oder ausgewählter; Felder (Header, Bodies, Zeiten, Diff zum Vorgänger, Regeln, Kommentare)
+- [x] Kommentare pro Request (Detailansicht, 💬 in der Liste, Spalte `flows.comment`) und pro Bericht (Titel + Einleitung)
+- [x] Formate: HTML (eine Datei, Bilder eingebettet, Druck-CSS → PDF über Browser), Markdown, JSON
+- [x] Sensible Header maskieren (Standard an, Liste aus Anzeige-Einstellungen)
+- [ ] Später: Reihenfolge/Auswahl einzelner Requests im Dialog, Diff gegen beliebige Requests, Inhalte im Bericht bearbeiten
 
 ## Phase 3 – Erweiterungen
+
+- [ ] Regeln für WebSocket-Nachrichten (Anhalten/Bearbeiten, Blockieren, Verzögern; Match auf Socket-URL, Richtung, Nachrichtenart)
 
 - [ ] HAR-Import (nachträgliche Analyse ohne Proxy) und HAR-Export
 - [ ] Baseline: Request fest als Vergleichsreferenz markieren

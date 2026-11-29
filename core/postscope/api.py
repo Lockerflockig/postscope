@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from . import browser
 from .bodies import body_view
 from .config import APP_NAME, VERSION
+from .export import RENDERERS, export
 from .rules import DEFAULT_PARAMS, FIXED_PHASE, normalize_rule
 from .throttle import PRESETS, custom_conditions
 
@@ -187,6 +188,29 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
         else:
             f["response_body"] = body_view(resp_body, f["resp_ctype"] or "", bool(f["resp_truncated"]))
         return f
+
+    @app.patch("/api/flows/{fid}")
+    async def patch_flow(fid: int, payload: dict = Body(...)) -> dict:
+        if not store.get_flow(fid):
+            raise HTTPException(404, "Flow nicht gefunden")
+        if "comment" in payload:
+            store.set_comment(fid, str(payload["comment"] or ""))
+        summary = store.get_summary(fid)
+        await core.hub.broadcast({"type": "flow", "flow": summary})
+        return summary
+
+    @app.post("/api/export")
+    def export_report(payload: dict = Body(...)) -> Response:
+        fmt = payload.get("format", "html")
+        if fmt not in RENDERERS:
+            raise HTTPException(400, f"Unbekanntes Format: {fmt}")
+        ids = [int(i) for i in payload.get("flow_ids", [])]
+        if not ids:
+            raise HTTPException(400, "Keine Requests ausgewählt")
+        mask = {h.lower() for h in cfg["ui"]["mask_list"]} if payload.get("mask", True) else None
+        content, media, ext = export(store, VERSION, ids, fmt, payload.get("title", ""), payload.get("comment", ""),
+                                     payload.get("fields"), mask)
+        return Response(content=content, media_type=media, headers={"X-Export-Ext": ext})
 
     @app.get("/api/flows/{fid}/history")
     def history(fid: int) -> dict:

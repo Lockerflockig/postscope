@@ -5,6 +5,7 @@ import { run, state, toast } from "../state";
 import type { BodyView } from "../types";
 import { fmtBytes } from "../util/format";
 import JsonNode from "./JsonNode.vue";
+import { saveBytes } from "../util/save";
 
 const props = defineProps<{ body: BodyView; flowId: number; part: "request" | "response" }>();
 const raw = ref(false);
@@ -46,9 +47,7 @@ async function download() {
   await run(async () => {
     const r = await fetch(rawUrl.value);
     if (!r.ok) throw new Error(`Download fehlgeschlagen: HTTP ${r.status}`);
-    const bytes = new Uint8Array(await r.arrayBuffer());
-    const { invoke } = await import("@tauri-apps/api/core");
-    const saved = await invoke<string | null>("save_file", bytes, { headers: { "x-filename": fileName.value } });
+    const saved = await saveBytes(new Uint8Array(await r.arrayBuffer()), fileName.value);
     if (saved) toast(`Gespeichert: ${saved}`);
   });
 }

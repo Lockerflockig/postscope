@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { initApi, waitForCore } from "./api";
+import { isInterceptPopout, startHeartbeat } from "./util/popout";
 import { closeDialog, dialog, loadIntercepts, loadRules, loadThrottle, loadSessions, loadSettings, loadStatus, startLive, state } from "./state";
 import RulesDialog from "./components/RulesDialog.vue";
 import InterceptPanel from "./components/InterceptPanel.vue";
+import ExportDialog from "./components/ExportDialog.vue";
 import TopBar from "./components/TopBar.vue";
 import EndpointList from "./components/EndpointList.vue";
 import FlowList from "./components/FlowList.vue";
@@ -79,6 +81,10 @@ onMounted(async () => {
     await loadRules();
     await loadIntercepts();
     await loadThrottle();
+    if (isInterceptPopout) {
+      startHeartbeat();
+      document.title = "PostScope – Angehalten";
+    }
     state.ready = true;
     startLive();
   } catch (e) {
@@ -100,6 +106,12 @@ onMounted(async () => {
     </div>
     <div v-else>Starte Kern …</div>
   </div>
+  <div v-else-if="isInterceptPopout" class="popout">
+    <InterceptPanel standalone />
+    <div class="toasts">
+      <div v-for="t in state.toasts" :key="t.id" class="toast" :class="t.kind">{{ t.text }}</div>
+    </div>
+  </div>
   <div v-else class="layout">
     <TopBar />
     <main ref="panesEl" class="panes" :style="{ gridTemplateColumns: `${widths[0]}px 5px ${widths[1]}px 5px minmax(${MIN_DETAIL}px, 1fr)` }">
@@ -111,6 +123,7 @@ onMounted(async () => {
     </main>
     <SettingsDialog v-if="state.showSettings" />
     <RulesDialog v-if="state.showRules" />
+    <ExportDialog v-if="state.showExport" />
     <InterceptPanel v-if="state.showIntercepts && state.intercepts.length" />
     <div v-if="state.lightbox" class="lightbox" @click="state.lightbox = null">
       <img :src="state.lightbox" />
