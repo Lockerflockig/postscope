@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { apiBase } from "../api";
-import { state } from "../state";
+import { run, state, toast } from "../state";
 import type { BodyView } from "../types";
 import { fmtBytes } from "../util/format";
 import JsonNode from "./JsonNode.vue";
@@ -29,6 +29,30 @@ const hex = computed(() => {
 });
 const rawUrl = computed(() => `${apiBase()}/api/flows/${props.flowId}/raw/${props.part}`);
 
+// ---------- download: links don't work in the Tauri WebView -> native save dialog ----------
+const inTauri = "__TAURI_INTERNALS__" in window;
+const EXT: [RegExp, string][] = [
+  [/json/, "json"], [/html/, "html"], [/xml/, "xml"], [/javascript/, "js"], [/css/, "css"],
+  [/png/, "png"], [/jpe?g/, "jpg"], [/gif/, "gif"], [/webp/, "webp"], [/svg/, "svg"],
+  [/pdf/, "pdf"], [/x-www-form-urlencoded/, "txt"], [/^text\//, "txt"],
+];
+const fileName = computed(() => {
+  const ct = (props.body.ctype ?? "").toLowerCase();
+  const ext = EXT.find(([rx]) => rx.test(ct))?.[1] ?? "bin";
+  return `postscope-${props.flowId}-${props.part}.${ext}`;
+});
+
+async function download() {
+  await run(async () => {
+    const r = await fetch(rawUrl.value);
+    if (!r.ok) throw new Error(`Download fehlgeschlagen: HTTP ${r.status}`);
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    const { invoke } = await import("@tauri-apps/api/core");
+    const saved = await invoke<string | null>("save_file", bytes, { headers: { "x-filename": fileName.value } });
+    if (saved) toast(`Gespeichert: ${saved}`);
+  });
+}
+
 function expandAll(depth: number) {
   expandDepth.value = depth;
   treeKey.value++;
@@ -51,7 +75,8 @@ async function copy() {
         <button class="small" :class="{ on: raw }" @click="raw = !raw">Raw</button>
       </template>
       <button v-if="body.text !== undefined" class="small" @click="copy">Kopieren</button>
-      <a v-if="body.size" class="small btnlink" :href="rawUrl" target="_blank">Download</a>
+      <button v-if="body.size && inTauri" class="small" @click="download">Download</button>
+      <a v-else-if="body.size" class="small btnlink" :href="rawUrl" :download="fileName">Download</a>
     </div>
 
     <div v-if="body.kind === 'pending'" class="empty">Warte auf Antwort …</div>

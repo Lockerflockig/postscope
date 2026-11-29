@@ -11,7 +11,7 @@ Fahrplan und Status: **PLAN.md** (immer aktualisieren, wenn Punkte erledigt werd
 ## Architektur
 
 ```
-Tauri (src-tauri/, Rust)            startet Sidecar, Befehle: api_base, core_log
+Tauri (src-tauri/, Rust)            startet Sidecar, Befehle: api_base, core_log, save_file
   └─ Sidecar postscope-core         PyInstaller-Onefile aus core/
        ├─ mitmproxy DumpMaster      Proxy 127.0.0.1:<proxy_port> (Standard 8080)
        │    └─ Addon Capture        core/postscope/capture.py
@@ -36,6 +36,7 @@ Vue-UI (src/)                       spricht nur HTTP/WS mit dem Kern
 | `core/postscope/capture.py` | Filter (`flow_matches`), Endpunkt-Normalisierung, Request/Response/Error-Hooks |
 | `core/postscope/fingerprint.py` | Request-Fingerprint (Body + Query, ohne ignorierte Felder/Timestamps) → `repeat` in Flow-Summaries; Spalte `req_fp`, wird bei geänderten `repeat`-Settings neu berechnet (WS `flows_changed`) |
 | `core/postscope/ws.py` | WebSocket: Nachrichtenart (`type`/`event`/…, socket.io), Ping-Erkennung. Hook `websocket_message` in capture.py speichert jede Nachricht als Flow mit `kind='ws'`, `ws_conn`, Methode `WS↑`/`WS↓`, Endpunkt `WS↑ host/pfad · <art>` |
+| `core/postscope/rules.py` | Regel-Engine: mitmproxy-Addon **vor** Capture; Aktionen block/respond/delay/fail/truncate; gefeuerte Regeln in `flow.metadata["postscope_rules"]` → Spalte `flows.rules` |
 | `core/postscope/bodies.py` | Body → `{kind: json|form|multipart|text|image|binary|empty|not_stored|pending, ...}` |
 | `core/postscope/browser.py` | Browser-Erkennung pro OS, Start mit Testprofil, SPKI-Hash, Firefox user.js + certutil |
 | `core/postscope/api.py` | REST + WS, Hub für Broadcasts |
@@ -43,10 +44,10 @@ Vue-UI (src/)                       spricht nur HTTP/WS mit dem Kern
 | `src/state.ts` | globaler reaktiver Zustand, WS-Handling, Dialoge (eigene statt window.prompt/confirm) |
 | `src/util/detect.ts` | Timestamp- (s/ms/µs/ns, 2000–2100) und Base64-Bild-Erkennung (Signaturen) |
 | `src/util/diff.ts` | Struktureller Diff (Arrays nach Index) |
-| `src/components/` | TopBar, EndpointList, FlowList, FlowDetail, BodyView, JsonNode, ValueView, DiffView, DiffNode, HeadersTable, SettingsDialog |
+| `src/components/` | TopBar, EndpointList, FlowList, FlowDetail, BodyView, JsonNode, ValueView, DiffView, DiffNode, HeadersTable, SettingsDialog, RulesDialog |
 
 ## API (Kern)
-`GET /api/status` · `GET|PUT /api/settings` · `POST /api/capture/toggle` · `GET|POST /api/sessions` · `POST /api/sessions/{id}/activate` · `PATCH|DELETE /api/sessions/{id}` · `DELETE /api/sessions/{id}/flows` · `GET /api/flows?session_id=` · `GET /api/flows/{id}` · `GET /api/flows/{id}/history` · `GET /api/flows/{id}/raw/{request|response}` · `GET /api/browser/detect` · `POST /api/browser/launch` · `GET /api/ca.pem` · `WS /ws` (Nachrichten: `flow`, `sessions`, `settings`, `flows_changed`)
+`GET /api/status` · `GET|PUT /api/settings` · `POST /api/capture/toggle` · `GET|POST /api/sessions` · `POST /api/sessions/{id}/activate` · `PATCH|DELETE /api/sessions/{id}` · `DELETE /api/sessions/{id}/flows` · `GET /api/flows?session_id=` · `GET /api/flows/{id}` · `GET /api/flows/{id}/history` · `GET /api/flows/{id}/raw/{request|response}` · `GET /api/browser/detect` · `POST /api/browser/launch` · `GET|POST /api/rules` · `PUT|DELETE /api/rules/{id}` · `POST /api/rules/order` · `GET /api/ca.pem` · `WS /ws` (Nachrichten: `flow`, `sessions`, `settings`, `flows_changed`, `rules`)
 
 ## Befehle
 ```bash
@@ -65,3 +66,4 @@ npm run typecheck                                 # vue-tsc
 - Windows hat ein eigenes, inkompatibles `certutil.exe` → NSS-certutil dort nicht verwenden.
 - Tauri-Sidecar-Namen brauchen das Target-Triple: `src-tauri/binaries/postscope-core-<triple>[.exe]` (machen die Build-Skripte).
 - Testen mit curl: Umgebungs-`NO_PROXY` kann 127.0.0.1 ausnehmen → `curl --noproxy '' -x http://127.0.0.1:8080 ...`.
+- Tauri-Versionen: Rust-Crate `tauri` und npm `@tauri-apps/api` müssen gleiche Minor-Version haben (Build bricht sonst ab). Die 2.x-Plugins (dialog, shell) halten `tauri` derzeit auf 2.12 → `@tauri-apps/api` ist auf `~2.12` gepinnt. Beim Hochziehen beide zusammen ändern.

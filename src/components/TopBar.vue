@@ -4,6 +4,7 @@ import { api } from "../api";
 import { askConfirm, askText, loadFlows, loadSessions, run, state, toast, viewSession } from "../state";
 
 const viewingCurrent = computed(() => state.viewSessionId === state.currentSessionId);
+const activeRules = computed(() => state.rules.filter((r) => r.enabled).length);
 
 async function newSession() {
   await run(async () => {
@@ -88,6 +89,7 @@ function fmtSession(id: number, name: string, count: number) {
         {{ state.settings?.capture.enabled ? "● Aufnahme" : "❚❚ Pausiert" }}
       </button>
       <button @click="launchBrowser">Browser starten</button>
+      <button title="Regeln: blockieren, eigene Antwort, verzögern, Ausfälle, kürzen" :class="{ on: activeRules }" @click="state.showRules = true">Regeln{{ activeRules ? ` (${activeRules})` : "" }}</button>
       <button title="Einstellungen" @click="state.showSettings = true">⚙</button>
     </div>
   </header>

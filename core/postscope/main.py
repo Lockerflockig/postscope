@@ -15,6 +15,7 @@ from mitmproxy.tools.dump import DumpMaster
 from .api import Hub, create_app
 from .capture import Capture
 from .config import APP_NAME, VERSION, Config, default_data_dir
+from .rules import Rules
 from .store import Store
 
 log = logging.getLogger("postscope")
@@ -28,6 +29,7 @@ class Core:
         self.config = Config(data_dir)
         self.store = Store(data_dir / "postscope.sqlite")
         self.store.refresh_fingerprints(self.config["repeat"])
+        self.rules = Rules(self.store, self.config["api_port"])
         self.hub = Hub()
         self.master: DumpMaster | None = None
         self.proxy_running = False
@@ -50,6 +52,8 @@ class Core:
             ssl_insecure=bool(self.config["upstream_insecure"]),
         )
         self.master = DumpMaster(opts, with_termlog=False, with_dumper=False)
+        # Rules first: captured flows show the manipulated result and which rules fired
+        self.master.addons.add(self.rules)
         self.master.addons.add(Capture(self.config, self.store, self.hub.broadcast))
 
         app = create_app(self, ui_dir)

@@ -46,6 +46,28 @@ fn core_log(state: tauri::State<CoreState>) -> Vec<String> {
     state.log.lock().unwrap().iter().cloned().collect()
 }
 
+/// Save bytes from the UI via a native "save as" dialog (download links don't work in the WebView).
+/// Body = raw bytes, header `x-filename` = suggested file name. Returns the path or None if cancelled.
+#[tauri::command]
+async fn save_file(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err("save_file erwartet Binärdaten".into());
+    };
+    let name = request
+        .headers()
+        .get("x-filename")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("postscope-body.bin")
+        .to_string();
+    let Some(path) = app.dialog().file().set_file_name(&name).blocking_save_file() else {
+        return Ok(None);
+    };
+    let path = path.into_path().map_err(|e| e.to_string())?;
+    std::fs::write(&path, data).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(Some(path.display().to_string()))
+}
+
 fn start_core(app: &tauri::AppHandle, data_dir: &PathBuf) -> Result<(), String> {
     // For development: run the core yourself (python core/run.py) and set this variable
     if std::env::var_os("POSTSCOPE_EXTERNAL_CORE").is_some() {
@@ -88,6 +110,7 @@ fn start_core(app: &tauri::AppHandle, data_dir: &PathBuf) -> Result<(), String> 
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
@@ -101,7 +124,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![api_base, core_log])
+        .invoke_handler(tauri::generate_handler![api_base, core_log, save_file])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 

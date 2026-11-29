@@ -3,7 +3,7 @@ import { computed, ref, watch } from "vue";
 import { api } from "../api";
 import { run } from "../state";
 import type { FlowDetail, HistoryEntry } from "../types";
-import { comparable, diff, headersToObject, totalChanges } from "../util/diff";
+import { comparable, diff, headersToObject, lineDiff, totalChanges } from "../util/diff";
 import { fmtDateTime, fmtDuration } from "../util/format";
 import DiffNode from "./DiffNode.vue";
 
@@ -38,7 +38,27 @@ function pick(f: FlowDetail, p: Part): unknown {
   return headersToObject(f.resp_headers);
 }
 
-const result = computed(() => (other.value ? diff(pick(other.value, part.value), pick(props.flow, part.value)) : null));
+// Plain text on both sides -> line diff instead of "whole value changed"
+const lines = computed(() => {
+  if (!other.value) return null;
+  const a = pick(other.value, part.value);
+  const b = pick(props.flow, part.value);
+  return typeof a === "string" && typeof b === "string" ? lineDiff(a, b) : null;
+});
+const lineChanges = computed(() => lines.value?.filter((l) => l.op !== "same").length ?? 0);
+const shownLines = computed(() => {
+  const all = lines.value ?? [];
+  if (!onlyChanges.value) return all;
+  // changed lines plus 2 lines of context
+  const keep = new Set<number>();
+  all.forEach((l, i) => {
+    if (l.op !== "same") for (let k = i - 2; k <= i + 2; k++) keep.add(k);
+  });
+  return all.filter((_, i) => keep.has(i));
+});
+const result = computed(() =>
+  other.value && !lines.value ? diff(pick(other.value, part.value), pick(props.flow, part.value)) : null,
+);
 const dt = computed(() => (other.value ? (props.flow.ts - other.value.ts) * 1000 : null));
 
 function label(h: HistoryEntry) {
@@ -69,8 +89,19 @@ function label(h: HistoryEntry) {
       <span class="spacer" />
       <span v-if="dt !== null" class="badge ts">Δt {{ fmtDuration(dt) }}</span>
       <span v-if="result" class="badge chg">{{ totalChanges(result) }} Änderungen</span>
+      <span v-else-if="lines" class="badge chg">{{ lineChanges }} geänderte Zeilen</span>
     </div>
     <div v-if="!other" class="empty">Kein Vergleichs-Request vorhanden.</div>
+    <div v-else-if="lines" class="tree linediff">
+      <div class="legend dim">
+        <span class="removed">− entfernt</span> <span class="added">+ neu</span> · links #{{ other.id }}, rechts #{{ flow.id }}
+      </div>
+      <div v-for="(l, i) in shownLines" :key="i" class="lrow" :class="l.op">
+        <span class="ln">{{ l.a ?? "" }}</span><span class="ln">{{ l.b ?? "" }}</span>
+        <span class="sign">{{ l.op === "added" ? "+" : l.op === "removed" ? "−" : " " }}</span>
+        <span class="ltext">{{ l.text }}</span>
+      </div>
+    </div>
     <div v-else-if="result" class="tree">
       <div class="legend dim">
         <span class="removed">− entfernt</span> <span class="added">+ neu</span> <span class="changed">~ geändert</span>

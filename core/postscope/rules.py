@@ -1,0 +1,149 @@
+"""Rule engine: manipulate matching HTTP flows (block, fake response, delay, failures, truncate).
+
+Rules live in SQLite (table `rules`) and are cached here. The addon runs before the
+Capture addon, so captured flows already show the manipulated result, and the names of
+the rules that fired are put into flow.metadata["postscope_rules"] for the UI.
+
+Intercept (hold + edit in the UI) follows in a later step and will use the same matching.
+"""
+from __future__ import annotations
+
+import asyncio
+import random
+from typing import Any
+
+from mitmproxy import http
+
+from .capture import _match_one
+from .store import Store
+
+ACTIONS = ("block", "respond", "delay", "fail", "truncate")
+PHASES = ("request", "response")
+
+DEFAULT_PARAMS: dict[str, dict[str, Any]] = {
+    # drop the connection, the browser sees a network error
+    "block": {},
+    # answer without contacting the server
+    "respond": {"status": 200, "headers": "Content-Type: application/json", "body": "{}"},
+    # wait before forwarding the request (phase request) or the response (phase response)
+    "delay": {"ms": 1000, "jitter_ms": 0},
+    # fail a percentage of requests: drop the connection or answer with a status code
+    "fail": {"percent": 50, "mode": "kill", "status": 503},
+    # cut the response body after N bytes or to N percent
+    "truncate": {"mode": "percent", "value": 50},
+}
+# Phase is fixed for most actions
+FIXED_PHASE = {"block": "request", "respond": "request", "fail": "request", "truncate": "response"}
+
+
+def normalize_rule(data: dict) -> dict:
+    """Validate and complete a rule coming from the API. Raises ValueError."""
+    action = data.get("action")
+    if action not in ACTIONS:
+        raise ValueError(f"Unbekannte Aktion: {action}")
+    phase = FIXED_PHASE.get(action) or data.get("phase") or "request"
+    if phase not in PHASES:
+        raise ValueError(f"Unbekannte Phase: {phase}")
+    params = {**DEFAULT_PARAMS[action], **(data.get("params") or {})}
+    methods = [str(m).upper() for m in (data.get("methods") or []) if str(m).strip()]
+    return {
+        "name": (data.get("name") or "").strip() or action,
+        "enabled": bool(data.get("enabled", True)),
+        "methods": methods,
+        "pattern": (data.get("pattern") or "").strip(),
+        "phase": phase,
+        "action": action,
+        "params": params,
+    }
+
+
+def rule_matches(rule: dict, method: str, url: str, host_path: str) -> bool:
+    if not rule["enabled"]:
+        return False
+    if rule["methods"] and method.upper() not in rule["methods"]:
+        return False
+    return not rule["pattern"] or _match_one(rule["pattern"], url, host_path)
+
+
+def _parse_headers(text: str) -> list[tuple[bytes, bytes]]:
+    out = []
+    for line in (text or "").splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+            if k.strip():
+                out.append((k.strip().encode(), v.strip().encode()))
+    return out
+
+
+def _mark(flow: http.HTTPFlow, rule: dict, detail: str = "") -> None:
+    applied = flow.metadata.setdefault("postscope_rules", [])
+    applied.append(rule["name"] + (f" ({detail})" if detail else ""))
+
+
+class Rules:
+    def __init__(self, store: Store, api_port: int):
+        self.store = store
+        self.api_port = api_port
+        self.rules: list[dict] = []
+        self.reload()
+
+    def reload(self) -> None:
+        self.rules = self.store.list_rules()
+
+    def _matching(self, flow: http.HTTPFlow, phase: str) -> list[dict]:
+        req = flow.request
+        if req.host in ("127.0.0.1", "localhost") and req.port == self.api_port:
+            return []
+        host_path = f"{req.pretty_host}{req.path.split('?', 1)[0]}"
+        url = req.pretty_url
+        return [r for r in self.rules if r["phase"] == phase and rule_matches(r, req.method, url, host_path)]
+
+    async def request(self, flow: http.HTTPFlow) -> None:
+        for rule in self._matching(flow, "request"):
+            p = rule["params"]
+            a = rule["action"]
+            if a == "delay":
+                ms = max(0, float(p.get("ms", 0)) + random.uniform(0, max(0, float(p.get("jitter_ms", 0)))))
+                _mark(flow, rule, f"+{ms:.0f} ms")
+                await asyncio.sleep(ms / 1000)
+            elif a == "block":
+                _mark(flow, rule, "Verbindung getrennt")
+                flow.kill()
+                return
+            elif a == "respond":
+                status = int(p.get("status", 200))
+                flow.response = http.Response.make(status, str(p.get("body", "")).encode(), _parse_headers(p.get("headers", "")))
+                _mark(flow, rule, f"Antwort {status}")
+                return
+            elif a == "fail":
+                if random.uniform(0, 100) < float(p.get("percent", 0)):
+                    if p.get("mode") == "status":
+                        status = int(p.get("status", 503))
+                        flow.response = http.Response.make(status, b"", [(b"Content-Type", b"text/plain")])
+                        _mark(flow, rule, f"Fehler {status}")
+                    else:
+                        _mark(flow, rule, "Verbindung getrennt")
+                        flow.kill()
+                    return
+
+    async def response(self, flow: http.HTTPFlow) -> None:
+        if flow.response is None:
+            return
+        for rule in self._matching(flow, "response"):
+            p = rule["params"]
+            a = rule["action"]
+            if a == "delay":
+                ms = max(0, float(p.get("ms", 0)) + random.uniform(0, max(0, float(p.get("jitter_ms", 0)))))
+                _mark(flow, rule, f"+{ms:.0f} ms")
+                await asyncio.sleep(ms / 1000)
+            elif a == "truncate":
+                content = flow.response.get_content(strict=False) or b""
+                value = float(p.get("value", 0))
+                n = int(len(content) * value / 100) if p.get("mode") == "percent" else int(value)
+                n = max(0, min(n, len(content)))
+                if n < len(content):
+                    # store decoded, cut body; mitmproxy fixes Content-Length / drops Content-Encoding
+                    flow.response.headers.pop("content-encoding", None)
+                    flow.response.content = content[:n]
+                    _mark(flow, rule, f"{n} von {len(content)} B")
+

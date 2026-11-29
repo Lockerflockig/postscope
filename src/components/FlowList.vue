@@ -54,7 +54,9 @@ function onKey(e: KeyboardEvent) {
           <template v-else>{{ f.path }}<span v-if="f.query" class="dim">?{{ f.query }}</span></template>
         </span>
         <span v-if="f.kind === 'ws'" class="dim">ws</span>
-        <span v-else :class="statusClass(f.status, f.error)">{{ f.error ? "ERR" : f.status ?? "…" }}</span>
+        <span v-else :class="statusClass(f.status, f.error)" :title="f.rules?.length ? 'Regeln: ' + f.rules.join(', ') : undefined">
+          {{ f.error ? "ERR" : f.status ?? "…" }}<span v-if="f.rules?.length" class="rule-mark">⚑</span>
+        </span>
         <span class="num">{{ fmtDuration(f.duration_ms) }}</span>
         <span class="num">{{ fmtBytes(f.req_size) }}</span>
         <span class="num" :title="f.prev_id ? 'seit #' + f.prev_id : 'erster Request dieses Endpunkts'">

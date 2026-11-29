@@ -201,3 +201,21 @@ legend { color: var(--accent); padding: 0 4px; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--bg3); border-radius: 5px; }
 .boot-log { text-align: left; max-width: 90vw; max-height: 60vh; overflow: auto; color: var(--fg); background: var(--bg2); }
+
+/* ---------- line diff (text bodies) ---------- */
+.linediff .lrow { display: grid; grid-template-columns: 40px 40px 14px 1fr; white-space: pre-wrap; word-break: break-all; }
+.linediff .ln { color: var(--dim); text-align: right; padding-right: 6px; user-select: none; }
+.linediff .sign { user-select: none; }
+.linediff .lrow.added { background: var(--add-bg); } .linediff .lrow.added .sign { color: var(--ok); }
+.linediff .lrow.removed { background: var(--rem-bg); } .linediff .lrow.removed .sign { color: var(--err); }
+
+/* ---------- rules ---------- */
+.modal.wide { width: min(820px, 94vw); }
+.rules { display: flex; flex-direction: column; gap: 4px; margin: 8px 0 10px; }
+.rule { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; }
+.rule.off { opacity: 0.5; }
+.rule-main { flex: 1; min-width: 0; cursor: pointer; }
+.rule-main .small-info { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rule-name { font-weight: 600; }
+.topbar button.on { border-color: var(--warn); color: var(--warn); }
+.rule-mark { color: var(--warn); margin-left: 2px; }

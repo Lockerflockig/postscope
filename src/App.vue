@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { initApi, waitForCore } from "./api";
-import { closeDialog, dialog, loadSessions, loadSettings, loadStatus, startLive, state } from "./state";
+import { closeDialog, dialog, loadRules, loadSessions, loadSettings, loadStatus, startLive, state } from "./state";
+import RulesDialog from "./components/RulesDialog.vue";
 import TopBar from "./components/TopBar.vue";
 import EndpointList from "./components/EndpointList.vue";
 import FlowList from "./components/FlowList.vue";
@@ -74,6 +75,7 @@ onMounted(async () => {
     await loadStatus();
     await loadSettings();
     await loadSessions();
+    await loadRules();
     state.ready = true;
     startLive();
   } catch (e) {
@@ -105,6 +107,7 @@ onMounted(async () => {
       <FlowDetail />
     </main>
     <SettingsDialog v-if="state.showSettings" />
+    <RulesDialog v-if="state.showRules" />
     <div v-if="state.lightbox" class="lightbox" @click="state.lightbox = null">
       <img :src="state.lightbox" />
     </div>

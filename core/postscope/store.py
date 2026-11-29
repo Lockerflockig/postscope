@@ -46,11 +46,22 @@ CREATE TABLE IF NOT EXISTS flows (
 CREATE INDEX IF NOT EXISTS idx_flows_session ON flows(session_id, ts);
 CREATE INDEX IF NOT EXISTS idx_flows_endpoint ON flows(endpoint, ts);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS rules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    position INTEGER NOT NULL DEFAULT 0,
+    name TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    methods TEXT NOT NULL DEFAULT '[]',
+    pattern TEXT NOT NULL DEFAULT '',
+    phase TEXT NOT NULL,
+    action TEXT NOT NULL,
+    params TEXT NOT NULL DEFAULT '{}'
+);
 """
 
 SUMMARY_COLS = (
     "id, session_id, ts, method, scheme, host, port, path, query, endpoint, "
-    "req_ctype, req_size, status, reason, resp_ctype, resp_size, duration_ms, error, prev_id, kind"
+    "req_ctype, req_size, status, reason, resp_ctype, resp_size, duration_ms, error, prev_id, kind, rules"
 )
 
 
@@ -75,6 +86,52 @@ class Store:
         if "ws_conn" not in cols:
             # mitmproxy flow id of the WebSocket connection a message belongs to
             self.db.execute("ALTER TABLE flows ADD COLUMN ws_conn TEXT")
+        if "rules" not in cols:
+            # JSON list of rule names (+ detail) that changed this flow
+            self.db.execute("ALTER TABLE flows ADD COLUMN rules TEXT")
+
+    # ---------- rules ----------
+    @staticmethod
+    def _rule_row(r: sqlite3.Row) -> dict:
+        d = dict(r)
+        d["enabled"] = bool(d["enabled"])
+        d["methods"] = json.loads(d["methods"] or "[]")
+        d["params"] = json.loads(d["params"] or "{}")
+        return d
+
+    def list_rules(self) -> list[dict]:
+        rows = self.db.execute("SELECT * FROM rules ORDER BY position, id").fetchall()
+        return [self._rule_row(r) for r in rows]
+
+    def save_rule(self, rule: dict, rid: int | None = None) -> int:
+        vals = (rule["name"], int(rule["enabled"]), json.dumps(rule["methods"]), rule["pattern"],
+                rule["phase"], rule["action"], json.dumps(rule["params"]))
+        if rid is None:
+            pos = self.db.execute("SELECT COALESCE(MAX(position), 0) + 1 FROM rules").fetchone()[0]
+            cur = self.db.execute(
+                "INSERT INTO rules(name, enabled, methods, pattern, phase, action, params, position) "
+                "VALUES(?,?,?,?,?,?,?,?)", (*vals, pos))
+            rid = cur.lastrowid
+        else:
+            cur = self.db.execute(
+                "UPDATE rules SET name=?, enabled=?, methods=?, pattern=?, phase=?, action=?, params=? WHERE id=?",
+                (*vals, rid))
+            if cur.rowcount == 0:
+                raise KeyError(rid)
+        self.db.commit()
+        return rid
+
+    def delete_rule(self, rid: int) -> None:
+        self.db.execute("DELETE FROM rules WHERE id=?", (rid,))
+        self.db.commit()
+
+    def order_rules(self, ids: list[int]) -> None:
+        self.db.executemany("UPDATE rules SET position=? WHERE id=?", [(i, rid) for i, rid in enumerate(ids)])
+        self.db.commit()
+
+    def set_flow_rules(self, fid: int, applied: list[str]) -> None:
+        self.db.execute("UPDATE flows SET rules=? WHERE id=?", (json.dumps(applied) if applied else None, fid))
+        self.db.commit()
 
     def get_meta(self, key: str) -> str | None:
         row = self.db.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
@@ -248,6 +305,7 @@ class Store:
             prev_ts = d.pop("prev_ts")
             d["dt_prev_ms"] = (d["ts"] - prev_ts) * 1000 if prev_ts is not None else None
             d["repeat"] = bool(d["repeat"])
+            d["rules"] = json.loads(d["rules"]) if d["rules"] else []
             out.append(d)
         return out
 
@@ -258,6 +316,7 @@ class Store:
         d = dict(r)
         d["req_headers"] = json.loads(d["req_headers"]) if d["req_headers"] else []
         d["resp_headers"] = json.loads(d["resp_headers"]) if d["resp_headers"] else []
+        d["rules"] = json.loads(d["rules"]) if d["rules"] else []
         if d["prev_id"]:
             p = self.db.execute("SELECT ts FROM flows WHERE id=?", (d["prev_id"],)).fetchone()
             d["dt_prev_ms"] = (d["ts"] - p["ts"]) * 1000 if p else None

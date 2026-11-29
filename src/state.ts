@@ -1,6 +1,6 @@
 import { computed, reactive } from "vue";
 import { api, connectWs } from "./api";
-import type { FlowSummary, Session, Settings, Status } from "./types";
+import type { FlowSummary, Rule, Session, Settings, Status } from "./types";
 
 interface Toast {
   id: number;
@@ -25,6 +25,8 @@ export const state = reactive({
   flowVersion: {} as Record<number, number>, // bumps when a flow updates -> detail refetch
   lightbox: null as string | null,
   showSettings: false,
+  showRules: false,
+  rules: [] as Rule[],
   toasts: [] as Toast[],
 });
 
@@ -53,6 +55,10 @@ export async function loadStatus(): Promise<void> {
 
 export async function loadSettings(): Promise<void> {
   state.settings = await api.get<Settings>("/api/settings");
+}
+
+export async function loadRules(): Promise<void> {
+  state.rules = (await api.get<{ rules: Rule[] }>("/api/rules")).rules;
 }
 
 export async function loadSessions(): Promise<void> {
@@ -95,6 +101,7 @@ export function startLive(): void {
       else if (msg.type === "sessions") await run(loadSessions);
       else if (msg.type === "settings") state.settings = msg.settings;
       else if (msg.type === "flows_changed") await run(loadFlows);
+      else if (msg.type === "rules") state.rules = msg.rules;
     },
     async (open) => {
       const wasClosed = !state.wsOpen;

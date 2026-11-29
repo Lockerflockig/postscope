@@ -20,6 +20,7 @@ export interface FlowSummary {
   prev_id: number | null;
   dt_prev_ms: number | null;
   repeat: boolean; // same body/query as the previous request of this endpoint
+  rules: string[]; // names (+ detail) of the rules that changed this flow
   kind: "http" | "ws"; // ws = one WebSocket message (method "WS↑" client→server, "WS↓" server→client)
 }
 
@@ -97,4 +98,19 @@ export interface HistoryEntry {
   ts: number;
   status: number | null;
   session_name: string;
+}
+
+export type RuleAction = "block" | "respond" | "delay" | "fail" | "truncate";
+export type RulePhase = "request" | "response";
+
+export interface Rule {
+  id?: number;
+  position?: number;
+  name: string;
+  enabled: boolean;
+  methods: string[]; // empty = all
+  pattern: string; // same syntax as the capture filter; empty = all URLs
+  phase: RulePhase;
+  action: RuleAction;
+  params: Record<string, string | number>;
 }

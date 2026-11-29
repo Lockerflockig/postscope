@@ -45,9 +45,9 @@ Debugging- und Analyse-Tool für HTTP-Verkehr eines Test-Browsers: gezielt mitle
 **Nicht getestet:** Windows, macOS, `build.ps1`, Firefox-Start.
 
 ### Offene Punkte aus Phase 1 (vor Phase 2 klären)
-- [ ] Test unter Windows (Build, Sidecar-Start, Edge/Chrome/Firefox-Start, Pfade)
-- [ ] „Download“-Link im Body-Tab öffnet in der Tauri-App nichts → Tauri opener/dialog-Plugin oder Speichern-Dialog
-- [ ] Text-Bodies (nicht JSON) im Diff nur als „ganz geändert“ → zeilenweiser Diff
+- [ ] Test unter Windows (Build ✓, Sidecar-Start ✓, Capture ✓; Edge/Firefox-Start, Pfade offen)
+- [x] „Download“ in der Tauri-App: nativer Speichern-Dialog (dialog-Plugin, Befehl `save_file`, Binärdaten per IPC)
+- [x] Text-Bodies im Diff zeilenweise (LCS, Zeilennummern, „nur Änderungen“ mit ±2 Zeilen Kontext)
 - [ ] Snap-Browser (Ubuntu) können Profile in versteckten Ordnern (`~/.local/...`) nicht lesen → Hinweis in UI oder Profil-Standardpfad außerhalb von Dot-Ordnern
 - [ ] Favicon / Fenster-Icon prüfen
 
@@ -63,14 +63,17 @@ Debugging- und Analyse-Tool für HTTP-Verkehr eines Test-Browsers: gezielt mitle
 
 ## Phase 2 – Manipulation + Export
 
-**Regel-Engine** (pro Endpunkt-Muster, Reihenfolge, an/aus, in DB):
+**Regel-Engine** (pro Endpunkt-Muster, Reihenfolge, an/aus, in DB) – Basis ✅ (Tabelle `rules`, Addon `core/postscope/rules.py` vor Capture, Dialog „Regeln“):
 - [ ] Intercept Request: festhalten → in UI bearbeiten (Methode, URL, Header, Body mit Editor) → freigeben / verwerfen; Timeout aus Settings (0 = nie)
 - [ ] Intercept Response: ebenso
-- [ ] Block: Verbindung trennen oder eigene Antwort (Status, Header, Body)
-- [ ] Response abschneiden: nach N Bytes oder X %
-- [ ] Verzögerung (fest/zufällig), Ausfallrate (%), Bandbreitenlimit (Streaming im Proxy)
+- [x] Block: Verbindung trennen oder eigene Antwort (Status, Header, Body)
+- [x] Response abschneiden: nach N Bytes oder X % (Content-Length passend; „abgebrochene Übertragung“ braucht Streaming → später)
+- [x] Verzögerung (fest + zufällig, Request oder Response), Ausfallrate (% , trennen oder Status)
+- [ ] Bandbreitenlimit (Streaming im Proxy)
 - [ ] Chromium: Netzwerk-Drosselung über CDP (Remote-Debugging-Port beim Start)
-- [ ] Anzeige in der Liste, welche Regel gegriffen hat; Originalwerte gespeichert für Vergleich
+- [x] Anzeige in der Liste (⚑ + Tooltip) und im Detail, welche Regel gegriffen hat (Spalte `flows.rules`)
+- [ ] Originalwerte gespeichert für Vergleich (mit Intercept)
+- [ ] Regeln auch für WebSocket-Nachrichten
 
 **Export-Manager:**
 - [ ] Auswahl: Sessions/Requests, Felder (URL, Header, Bodies, Timings, Diffs)

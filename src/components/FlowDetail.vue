@@ -68,6 +68,7 @@ const url = computed(() => {
           <span>{{ fmtDateTime(flow.ts * 1000) }}</span>
           <span>Dauer {{ fmtDuration(flow.duration_ms) }}</span>
           <span>↑ {{ fmtBytes(flow.req_size) }} ↓ {{ fmtBytes(flow.resp_size) }}</span>
+          <span v-if="flow.rules?.length" class="rule-mark">⚑ {{ flow.rules.join(", ") }}</span>
           <span v-if="flow.prev_id">
             Δt zum Vorgänger {{ fmtDuration(flow.dt_prev_ms) }}
             <a class="link" @click="state.selectedId = flow.prev_id">#{{ flow.prev_id }}</a>

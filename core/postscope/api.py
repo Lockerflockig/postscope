@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from . import browser
 from .bodies import body_view
 from .config import APP_NAME, VERSION
+from .rules import DEFAULT_PARAMS, FIXED_PHASE, normalize_rule
 
 if TYPE_CHECKING:
     from .main import Core
@@ -193,6 +194,45 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
         data = f["req_body"] if part == "request" else f["resp_body"]
         ctype = f["req_ctype"] if part == "request" else f["resp_ctype"]
         return Response(content=data or b"", media_type=ctype or "application/octet-stream")
+
+    # ---------- rules ----------
+    async def rules_changed() -> dict:
+        core.rules.reload()
+        rules = store.list_rules()
+        await core.hub.broadcast({"type": "rules", "rules": rules})
+        return {"rules": rules}
+
+    @app.get("/api/rules")
+    def get_rules() -> dict:
+        return {"rules": store.list_rules(), "defaults": DEFAULT_PARAMS, "fixed_phase": FIXED_PHASE}
+
+    @app.post("/api/rules")
+    async def create_rule(payload: dict = Body(...)) -> dict:
+        try:
+            store.save_rule(normalize_rule(payload))
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return await rules_changed()
+
+    @app.put("/api/rules/{rid}")
+    async def update_rule(rid: int, payload: dict = Body(...)) -> dict:
+        try:
+            store.save_rule(normalize_rule(payload), rid)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        except KeyError as e:
+            raise HTTPException(404, "Regel nicht gefunden") from e
+        return await rules_changed()
+
+    @app.delete("/api/rules/{rid}")
+    async def delete_rule(rid: int) -> dict:
+        store.delete_rule(rid)
+        return await rules_changed()
+
+    @app.post("/api/rules/order")
+    async def order_rules(payload: dict = Body(...)) -> dict:
+        store.order_rules([int(i) for i in payload.get("ids", [])])
+        return await rules_changed()
 
     # ---------- browser ----------
     @app.get("/api/browser/detect")

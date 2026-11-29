@@ -123,7 +123,18 @@ class Capture:
             }
         )
         flow.metadata["postscope_id"] = summary["id"]
+        if flow.error is not None:
+            # killed by a rule before we got here: no error hook follows
+            self.store.update_error(summary["id"], flow.error.msg)
+        summary = self._with_rules(flow, summary["id"]) or summary
         await self.broadcast({"type": "flow", "flow": summary})
+
+    def _with_rules(self, flow: http.HTTPFlow, fid: int) -> dict | None:
+        """Store the rules that fired (set by the Rules addon) and return the fresh summary."""
+        applied = flow.metadata.get("postscope_rules")
+        if applied:
+            self.store.set_flow_rules(fid, applied)
+        return self.store.get_summary(fid)
 
     async def response(self, flow: http.HTTPFlow) -> None:
         fid = flow.metadata.get("postscope_id")
@@ -152,6 +163,7 @@ class Capture:
             },
         )
         if summary:
+            summary = self._with_rules(flow, fid) or summary
             await self.broadcast({"type": "flow", "flow": summary})
 
     async def websocket_message(self, flow: http.HTTPFlow) -> None:
@@ -218,4 +230,5 @@ class Capture:
             return
         summary = self.store.update_error(fid, flow.error.msg)
         if summary:
+            summary = self._with_rules(flow, fid) or summary
             await self.broadcast({"type": "flow", "flow": summary})
