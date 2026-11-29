@@ -5,6 +5,7 @@ import { askConfirm, run, state } from "../state";
 import type { Rule, RuleAction } from "../types";
 
 const ACTIONS: { value: RuleAction; label: string; hint: string }[] = [
+  { value: "intercept", label: "Anhalten", hint: "Request oder Response anhalten, im Fenster „Angehalten“ bearbeiten, dann freigeben oder verwerfen. Timeout: Einstellungen → Intercept-Timeout." },
   { value: "block", label: "Blockieren", hint: "Verbindung trennen, der Browser sieht einen Netzwerkfehler. Der Server bekommt den Request nicht." },
   { value: "respond", label: "Eigene Antwort", hint: "Antwort direkt aus PostScope, der Server bekommt den Request nicht." },
   { value: "delay", label: "Verzögern", hint: "Request vor dem Weiterleiten oder Response vor dem Ausliefern anhalten." },
@@ -12,6 +13,7 @@ const ACTIONS: { value: RuleAction; label: string; hint: string }[] = [
   { value: "truncate", label: "Response kürzen", hint: "Body der Response wird abgeschnitten (Content-Length passt zur gekürzten Länge)." },
 ];
 const DEFAULTS: Record<RuleAction, Record<string, string | number>> = {
+  intercept: {},
   block: {},
   respond: { status: 200, headers: "Content-Type: application/json", body: "{}" },
   delay: { ms: 1000, jitter_ms: 0 },
@@ -80,6 +82,7 @@ async function move(i: number, d: number) {
 function summary(r: Rule): string {
   const p = r.params;
   const what: Record<RuleAction, string> = {
+    intercept: `${r.phase === "response" ? "Response" : "Request"} anhalten`,
     block: "Verbindung trennen",
     respond: `Antwort ${p.status}`,
     delay: `${r.phase === "response" ? "Response" : "Request"} +${p.ms} ms${Number(p.jitter_ms) ? ` (+0–${p.jitter_ms})` : ""}`,
@@ -145,7 +148,16 @@ function summary(r: Rule): string {
           </div>
         </div>
 
-        <template v-if="editing.action === 'respond'">
+        <template v-if="editing.action === 'intercept'">
+          <div class="field inline">
+            <span>Was anhalten</span>
+            <select v-model="editing.phase">
+              <option value="request">Request (bevor er zum Server geht)</option>
+              <option value="response">Response (bevor sie zum Browser geht)</option>
+            </select>
+          </div>
+        </template>
+        <template v-else-if="editing.action === 'respond'">
           <div class="field inline"><span>Status</span><input v-model.number="editing.params.status" type="number" min="100" max="599" /></div>
           <div class="field"><span>Header (eine Zeile pro Header)</span><textarea v-model="editing.params.headers" rows="2" /></div>
           <div class="field"><span>Body</span><textarea v-model="editing.params.body" rows="5" /></div>

@@ -219,3 +219,20 @@ legend { color: var(--accent); padding: 0 4px; }
 .rule-name { font-weight: 600; }
 .topbar button.on { border-color: var(--warn); color: var(--warn); }
 .rule-mark { color: var(--warn); margin-left: 2px; }
+
+/* ---------- intercept ---------- */
+.modal.intercept { width: min(1100px, 96vw); height: min(760px, 92vh); display: flex; flex-direction: column; }
+.ic-head { display: flex; align-items: center; gap: 8px; }
+.ic-head h2 { margin: 0; }
+.ic-body { display: grid; grid-template-columns: 260px 1fr; gap: 12px; min-height: 0; flex: 1; margin-top: 10px; }
+.ic-list { overflow: auto; border-right: 1px solid var(--line); padding-right: 8px; display: flex; flex-direction: column; gap: 4px; }
+.ic-item { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+.ic-item.sel { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.ic-url { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ic-edit { display: flex; flex-direction: column; min-height: 0; overflow: auto; }
+.ic-line { flex-direction: row; gap: 6px; }
+.ic-line input:not([type="checkbox"]) { width: auto; flex: 1; min-width: 0; }
+.ic-line input.ic-method:not([type="checkbox"]) { width: 90px; flex: none; }
+.ic-bodyfield { flex: 1; }
+.ic-bodyfield textarea { flex: 1; min-height: 160px; }
+.topbar button.held { border-color: var(--warn); background: var(--chg-bg); color: var(--warn); }

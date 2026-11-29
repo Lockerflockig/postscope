@@ -98,7 +98,13 @@ class Capture:
             return
         host_path = f"{req.pretty_host}{req.path.split('?', 1)[0]}"
         url = req.pretty_url
-        if not flow_matches(cap, req.method, url, host_path):
+        method = req.method
+        orig = flow.metadata.get("postscope_original", {}).get("request")
+        if orig:
+            # edited while intercepted: filter on what the browser sent, not on the edit
+            method, url = orig["method"], orig["url"]
+            host_path = url.split("://", 1)[-1].split("?", 1)[0]
+        if not flow_matches(cap, method, url, host_path):
             return
 
         body, size, truncated = _body(req, cap.get("max_body_bytes", 20 * 1024 * 1024))
@@ -130,15 +136,23 @@ class Capture:
         await self.broadcast({"type": "flow", "flow": summary})
 
     def _with_rules(self, flow: http.HTTPFlow, fid: int) -> dict | None:
-        """Store the rules that fired (set by the Rules addon) and return the fresh summary."""
+        """Store rules that fired + unedited originals (set by the Rules addon), return fresh summary."""
         applied = flow.metadata.get("postscope_rules")
-        if applied:
-            self.store.set_flow_rules(fid, applied)
+        original = flow.metadata.get("postscope_original")
+        if applied or original:
+            self.store.set_flow_meta(fid, applied, original)
         return self.store.get_summary(fid)
 
     async def response(self, flow: http.HTTPFlow) -> None:
         fid = flow.metadata.get("postscope_id")
         if fid is None or flow.response is None:
+            return
+        if flow.error is not None:
+            # response dropped while intercepted
+            self.store.update_error(fid, flow.error.msg)
+            summary = self._with_rules(flow, fid)
+            if summary:
+                await self.broadcast({"type": "flow", "flow": summary})
             return
         cap = self.config["capture"]
         resp = flow.response

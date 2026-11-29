@@ -64,15 +64,16 @@ Debugging- und Analyse-Tool für HTTP-Verkehr eines Test-Browsers: gezielt mitle
 ## Phase 2 – Manipulation + Export
 
 **Regel-Engine** (pro Endpunkt-Muster, Reihenfolge, an/aus, in DB) – Basis ✅ (Tabelle `rules`, Addon `core/postscope/rules.py` vor Capture, Dialog „Regeln“):
-- [ ] Intercept Request: festhalten → in UI bearbeiten (Methode, URL, Header, Body mit Editor) → freigeben / verwerfen; Timeout aus Settings (0 = nie)
-- [ ] Intercept Response: ebenso
+- [x] Intercept Request: Regel-Aktion „Anhalten“ → Fenster „Angehalten“ (öffnet sich selbst) → Methode, URL, Header, Body bearbeiten → freigeben / unverändert / verwerfen; Timeout aus Settings (0 = nie), danach unverändert weiter
+- [x] Intercept Response: ebenso (Status, Reason, Header, Body)
 - [x] Block: Verbindung trennen oder eigene Antwort (Status, Header, Body)
 - [x] Response abschneiden: nach N Bytes oder X % (Content-Length passend; „abgebrochene Übertragung“ braucht Streaming → später)
 - [x] Verzögerung (fest + zufällig, Request oder Response), Ausfallrate (% , trennen oder Status)
 - [ ] Bandbreitenlimit (Streaming im Proxy)
 - [ ] Chromium: Netzwerk-Drosselung über CDP (Remote-Debugging-Port beim Start)
 - [x] Anzeige in der Liste (⚑ + Tooltip) und im Detail, welche Regel gegriffen hat (Spalte `flows.rules`)
-- [ ] Originalwerte gespeichert für Vergleich (mit Intercept)
+- [x] Originalwerte bei Bearbeitung gespeichert (Spalte `flows.original`), Diff-Tab vergleicht standardmäßig mit „Original“
+- [ ] Binäre Bodies im Intercept bearbeiten (derzeit nur durchreichen)
 - [ ] Regeln auch für WebSocket-Nachrichten
 
 **Export-Manager:**

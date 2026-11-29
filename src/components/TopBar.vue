@@ -89,6 +89,7 @@ function fmtSession(id: number, name: string, count: number) {
         {{ state.settings?.capture.enabled ? "● Aufnahme" : "❚❚ Pausiert" }}
       </button>
       <button @click="launchBrowser">Browser starten</button>
+      <button v-if="state.intercepts.length" class="held" title="Angehaltene Requests/Responses bearbeiten" @click="state.showIntercepts = true">⏸ {{ state.intercepts.length }} angehalten</button>
       <button title="Regeln: blockieren, eigene Antwort, verzögern, Ausfälle, kürzen" :class="{ on: activeRules }" @click="state.showRules = true">Regeln{{ activeRules ? ` (${activeRules})` : "" }}</button>
       <button title="Einstellungen" @click="state.showSettings = true">⚙</button>
     </div>

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -171,6 +172,11 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
         req_body = f.pop("req_body")
         resp_body = f.pop("resp_body")
         f["request_body"] = body_view(req_body, f["req_ctype"], bool(f["req_truncated"]))
+        orig = f.pop("original") or {}
+        f["original"] = {}
+        for part, o in orig.items():
+            raw = base64.b64decode(o.pop("body_b64", "") or "")
+            f["original"][part] = {**o, "body": body_view(raw, o.get("ctype", ""))}
         if f["kind"] == "ws":
             f["response_body"] = {"kind": "empty"}
         elif f["status"] is None and f["error"] is None:
@@ -233,6 +239,25 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
     async def order_rules(payload: dict = Body(...)) -> dict:
         store.order_rules([int(i) for i in payload.get("ids", [])])
         return await rules_changed()
+
+    # ---------- intercept ----------
+    @app.get("/api/intercepts")
+    def intercepts() -> dict:
+        return {"intercepts": core.interceptor.list()}
+
+    @app.post("/api/intercepts/release-all")
+    def release_all() -> dict:
+        core.interceptor.release_all()
+        return {"ok": True}
+
+    @app.post("/api/intercepts/{pid}")
+    def decide(pid: int, payload: dict = Body(...)) -> dict:
+        decision = payload.get("decision")
+        if decision not in ("resume", "drop"):
+            raise HTTPException(400, "decision muss resume oder drop sein")
+        if not core.interceptor.decide(pid, decision, payload.get("edits")):
+            raise HTTPException(404, "Nicht mehr angehalten (Timeout oder bereits entschieden)")
+        return {"ok": True}
 
     # ---------- browser ----------
     @app.get("/api/browser/detect")

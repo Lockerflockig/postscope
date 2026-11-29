@@ -89,6 +89,9 @@ class Store:
         if "rules" not in cols:
             # JSON list of rule names (+ detail) that changed this flow
             self.db.execute("ALTER TABLE flows ADD COLUMN rules TEXT")
+        if "original" not in cols:
+            # JSON {request?: {...}, response?: {...}}: unedited parts of intercepted+edited flows
+            self.db.execute("ALTER TABLE flows ADD COLUMN original TEXT")
 
     # ---------- rules ----------
     @staticmethod
@@ -129,8 +132,11 @@ class Store:
         self.db.executemany("UPDATE rules SET position=? WHERE id=?", [(i, rid) for i, rid in enumerate(ids)])
         self.db.commit()
 
-    def set_flow_rules(self, fid: int, applied: list[str]) -> None:
-        self.db.execute("UPDATE flows SET rules=? WHERE id=?", (json.dumps(applied) if applied else None, fid))
+    def set_flow_meta(self, fid: int, applied: list[str] | None, original: dict | None) -> None:
+        self.db.execute(
+            "UPDATE flows SET rules=?, original=? WHERE id=?",
+            (json.dumps(applied) if applied else None, json.dumps(original) if original else None, fid),
+        )
         self.db.commit()
 
     def get_meta(self, key: str) -> str | None:
@@ -317,6 +323,7 @@ class Store:
         d["req_headers"] = json.loads(d["req_headers"]) if d["req_headers"] else []
         d["resp_headers"] = json.loads(d["resp_headers"]) if d["resp_headers"] else []
         d["rules"] = json.loads(d["rules"]) if d["rules"] else []
+        d["original"] = json.loads(d["original"]) if d["original"] else None
         if d["prev_id"]:
             p = self.db.execute("SELECT ts FROM flows WHERE id=?", (d["prev_id"],)).fetchone()
             d["dt_prev_ms"] = (d["ts"] - p["ts"]) * 1000 if p else None

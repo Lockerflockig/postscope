@@ -1,10 +1,10 @@
-"""Rule engine: manipulate matching HTTP flows (block, fake response, delay, failures, truncate).
+"""Rule engine: manipulate matching HTTP flows (block, fake response, delay, failures, truncate, intercept).
 
 Rules live in SQLite (table `rules`) and are cached here. The addon runs before the
 Capture addon, so captured flows already show the manipulated result, and the names of
 the rules that fired are put into flow.metadata["postscope_rules"] for the UI.
 
-Intercept (hold + edit in the UI) follows in a later step and will use the same matching.
+Intercept holds the flow inside the hook (see intercept.py) until the UI decides.
 """
 from __future__ import annotations
 
@@ -15,12 +15,16 @@ from typing import Any
 from mitmproxy import http
 
 from .capture import _match_one
+from .config import Config
+from .intercept import Interceptor
 from .store import Store
 
-ACTIONS = ("block", "respond", "delay", "fail", "truncate")
+ACTIONS = ("intercept", "block", "respond", "delay", "fail", "truncate")
 PHASES = ("request", "response")
 
 DEFAULT_PARAMS: dict[str, dict[str, Any]] = {
+    # hold request (phase request) or response (phase response) until released/edited in the UI
+    "intercept": {},
     # drop the connection, the browser sees a network error
     "block": {},
     # answer without contacting the server
@@ -80,10 +84,14 @@ def _mark(flow: http.HTTPFlow, rule: dict, detail: str = "") -> None:
     applied.append(rule["name"] + (f" ({detail})" if detail else ""))
 
 
+_DECISION_TEXT = {"resume": "freigegeben", "edited": "bearbeitet", "drop": "verworfen", "timeout": "Timeout, unverändert"}
+
+
 class Rules:
-    def __init__(self, store: Store, api_port: int):
+    def __init__(self, store: Store, config: Config, interceptor: Interceptor):
         self.store = store
-        self.api_port = api_port
+        self.config = config
+        self.interceptor = interceptor
         self.rules: list[dict] = []
         self.reload()
 
@@ -92,17 +100,27 @@ class Rules:
 
     def _matching(self, flow: http.HTTPFlow, phase: str) -> list[dict]:
         req = flow.request
-        if req.host in ("127.0.0.1", "localhost") and req.port == self.api_port:
+        if req.host in ("127.0.0.1", "localhost") and req.port == self.config["api_port"]:
             return []
         host_path = f"{req.pretty_host}{req.path.split('?', 1)[0]}"
         url = req.pretty_url
         return [r for r in self.rules if r["phase"] == phase and rule_matches(r, req.method, url, host_path)]
 
+    async def _intercept(self, flow: http.HTTPFlow, phase: str, rule: dict) -> bool:
+        """Hold the flow; returns True if it was dropped."""
+        timeout = float(self.config["intercept_timeout_s"] or 0)
+        decision = await self.interceptor.hold(flow, phase, rule["name"], timeout)
+        _mark(flow, rule, "angehalten, " + _DECISION_TEXT.get(decision, decision))
+        return decision == "drop"
+
     async def request(self, flow: http.HTTPFlow) -> None:
         for rule in self._matching(flow, "request"):
             p = rule["params"]
             a = rule["action"]
-            if a == "delay":
+            if a == "intercept":
+                if await self._intercept(flow, "request", rule):
+                    return
+            elif a == "delay":
                 ms = max(0, float(p.get("ms", 0)) + random.uniform(0, max(0, float(p.get("jitter_ms", 0)))))
                 _mark(flow, rule, f"+{ms:.0f} ms")
                 await asyncio.sleep(ms / 1000)
@@ -132,7 +150,10 @@ class Rules:
         for rule in self._matching(flow, "response"):
             p = rule["params"]
             a = rule["action"]
-            if a == "delay":
+            if a == "intercept":
+                if await self._intercept(flow, "response", rule):
+                    return
+            elif a == "delay":
                 ms = max(0, float(p.get("ms", 0)) + random.uniform(0, max(0, float(p.get("jitter_ms", 0)))))
                 _mark(flow, rule, f"+{ms:.0f} ms")
                 await asyncio.sleep(ms / 1000)

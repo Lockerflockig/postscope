@@ -15,6 +15,7 @@ from mitmproxy.tools.dump import DumpMaster
 from .api import Hub, create_app
 from .capture import Capture
 from .config import APP_NAME, VERSION, Config, default_data_dir
+from .intercept import Interceptor
 from .rules import Rules
 from .store import Store
 
@@ -29,8 +30,9 @@ class Core:
         self.config = Config(data_dir)
         self.store = Store(data_dir / "postscope.sqlite")
         self.store.refresh_fingerprints(self.config["repeat"])
-        self.rules = Rules(self.store, self.config["api_port"])
         self.hub = Hub()
+        self.interceptor = Interceptor(self.hub.broadcast)
+        self.rules = Rules(self.store, self.config, self.interceptor)
         self.master: DumpMaster | None = None
         self.proxy_running = False
         self.proxy_error: str | None = None

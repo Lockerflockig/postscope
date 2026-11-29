@@ -46,6 +46,11 @@ export interface FlowDetail extends FlowSummary {
   req_truncated: number;
   resp_truncated: number;
   ws_conn: string | null;
+  // unedited parts of a flow that was edited while intercepted
+  original: {
+    request?: { method: string; url: string; headers: [string, string][]; ctype: string; body: BodyView };
+    response?: { status: number; reason: string; headers: [string, string][]; ctype: string; body: BodyView };
+  };
   request_body: BodyView;
   response_body: BodyView;
 }
@@ -100,7 +105,7 @@ export interface HistoryEntry {
   session_name: string;
 }
 
-export type RuleAction = "block" | "respond" | "delay" | "fail" | "truncate";
+export type RuleAction = "intercept" | "block" | "respond" | "delay" | "fail" | "truncate";
 export type RulePhase = "request" | "response";
 
 export interface Rule {
@@ -113,4 +118,21 @@ export interface Rule {
   phase: RulePhase;
   action: RuleAction;
   params: Record<string, string | number>;
+}
+
+/** A flow held by an intercept rule, waiting for a decision in the UI. */
+export interface Intercept {
+  id: number;
+  phase: "request" | "response";
+  rule: string;
+  created: number; // unix seconds
+  timeout_s: number; // 0 = never
+  method: string;
+  url: string;
+  status?: number;
+  reason?: string;
+  headers: [string, string][];
+  body: string | null; // null = binary, not editable
+  binary: boolean;
+  size: number;
 }

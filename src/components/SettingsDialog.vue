@@ -134,7 +134,7 @@ async function save() {
         <div class="field inline">
           <span>Intercept-Timeout (s)</span>
           <input v-model.number="s.intercept_timeout_s" type="number" min="0" />
-          <small>0 = nie automatisch freigeben (Intercept folgt in Phase 2)</small>
+          <small>Angehaltene Requests/Responses werden danach unverändert freigegeben. 0 = nie.</small>
         </div>
       </fieldset>
 

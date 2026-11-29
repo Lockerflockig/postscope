@@ -16,11 +16,31 @@ const history = ref<HistoryEntry[]>([]);
 const otherId = ref<number | null>(null);
 const other = ref<FlowDetail | null>(null);
 
+// otherId === ORIGINAL: compare with the unedited version (flow edited while intercepted)
+const ORIGINAL = -1;
+const orig = computed(() => props.flow.original ?? {});
+const hasOriginal = computed(() => !!(orig.value.request || orig.value.response));
+const originalFlow = computed<FlowDetail>(() => {
+  const f = props.flow;
+  const o = orig.value;
+  return {
+    ...f,
+    method: o.request?.method ?? f.method,
+    req_headers: o.request?.headers ?? f.req_headers,
+    request_body: o.request?.body ?? f.request_body,
+    status: o.response?.status ?? f.status,
+    resp_headers: o.response?.headers ?? f.resp_headers,
+    response_body: o.response?.body ?? f.response_body,
+  };
+});
+
 async function loadHistory() {
   const r = await run(() => api.get<{ history: HistoryEntry[] }>(`/api/flows/${props.flow.id}/history`));
   history.value = r?.history ?? [];
-  // default: previous request of the same endpoint in this session, else latest older one
-  otherId.value = props.flow.prev_id ?? history.value[0]?.id ?? null;
+  // default: the unedited original if there is one, else the previous request of the same
+  // endpoint in this session, else the latest older one
+  otherId.value = hasOriginal.value ? ORIGINAL : (props.flow.prev_id ?? history.value[0]?.id ?? null);
+  if (hasOriginal.value && !orig.value.request) part.value = "response";
 }
 
 watch(() => props.flow.id, loadHistory, { immediate: true });
@@ -28,8 +48,10 @@ watch(() => props.flow.kind, (k) => {
   if (k === "ws") part.value = "request";
 }, { immediate: true });
 watch(otherId, async (id) => {
-  other.value = id === null ? null : ((await run(() => api.get<FlowDetail>(`/api/flows/${id}`))) ?? null);
+  if (id === ORIGINAL) other.value = originalFlow.value;
+  else other.value = id === null ? null : ((await run(() => api.get<FlowDetail>(`/api/flows/${id}`))) ?? null);
 }, { immediate: true });
+const leftLabel = computed(() => (otherId.value === ORIGINAL ? "Original" : `#${other.value?.id}`));
 
 function pick(f: FlowDetail, p: Part): unknown {
   if (p === "request") return comparable(f.request_body);
@@ -59,7 +81,7 @@ const shownLines = computed(() => {
 const result = computed(() =>
   other.value && !lines.value ? diff(pick(other.value, part.value), pick(props.flow, part.value)) : null,
 );
-const dt = computed(() => (other.value ? (props.flow.ts - other.value.ts) * 1000 : null));
+const dt = computed(() => (other.value && otherId.value !== ORIGINAL ? (props.flow.ts - other.value.ts) * 1000 : null));
 
 function label(h: HistoryEntry) {
   const own = h.session_id === props.flow.session_id ? "" : ` · ${h.session_name}`;
@@ -72,7 +94,8 @@ function label(h: HistoryEntry) {
     <div class="body-bar">
       <label>Vergleich mit
         <select v-model="otherId">
-          <option v-if="!history.length" :value="null">– kein früherer Request dieses Endpunkts –</option>
+          <option v-if="hasOriginal" :value="ORIGINAL">Original (vor der Bearbeitung beim Anhalten)</option>
+          <option v-if="!history.length && !hasOriginal" :value="null">– kein früherer Request dieses Endpunkts –</option>
           <option v-for="h in history" :key="h.id" :value="h.id">{{ label(h) }}</option>
         </select>
       </label>
@@ -94,7 +117,7 @@ function label(h: HistoryEntry) {
     <div v-if="!other" class="empty">Kein Vergleichs-Request vorhanden.</div>
     <div v-else-if="lines" class="tree linediff">
       <div class="legend dim">
-        <span class="removed">− entfernt</span> <span class="added">+ neu</span> · links #{{ other.id }}, rechts #{{ flow.id }}
+        <span class="removed">− entfernt</span> <span class="added">+ neu</span> · links {{ leftLabel }}, rechts #{{ flow.id }}
       </div>
       <div v-for="(l, i) in shownLines" :key="i" class="lrow" :class="l.op">
         <span class="ln">{{ l.a ?? "" }}</span><span class="ln">{{ l.b ?? "" }}</span>
@@ -105,7 +128,7 @@ function label(h: HistoryEntry) {
     <div v-else-if="result" class="tree">
       <div class="legend dim">
         <span class="removed">− entfernt</span> <span class="added">+ neu</span> <span class="changed">~ geändert</span>
-        · links #{{ other.id }}, rechts #{{ flow.id }}
+        · links {{ leftLabel }}, rechts #{{ flow.id }}
       </div>
       <DiffNode :node="result" :depth="0" :only-changes="onlyChanges" />
     </div>

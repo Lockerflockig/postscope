@@ -1,6 +1,6 @@
 import { computed, reactive } from "vue";
 import { api, connectWs } from "./api";
-import type { FlowSummary, Rule, Session, Settings, Status } from "./types";
+import type { FlowSummary, Intercept, Rule, Session, Settings, Status } from "./types";
 
 interface Toast {
   id: number;
@@ -27,6 +27,8 @@ export const state = reactive({
   showSettings: false,
   showRules: false,
   rules: [] as Rule[],
+  intercepts: [] as Intercept[],
+  showIntercepts: false,
   toasts: [] as Toast[],
 });
 
@@ -55,6 +57,18 @@ export async function loadStatus(): Promise<void> {
 
 export async function loadSettings(): Promise<void> {
   state.settings = await api.get<Settings>("/api/settings");
+}
+
+function setIntercepts(items: Intercept[]): void {
+  const known = new Set(state.intercepts.map((i) => i.id));
+  state.intercepts = items;
+  // open the editor when something new is held
+  if (items.some((i) => !known.has(i.id))) state.showIntercepts = true;
+  if (!items.length) state.showIntercepts = false;
+}
+
+export async function loadIntercepts(): Promise<void> {
+  setIntercepts((await api.get<{ intercepts: Intercept[] }>("/api/intercepts")).intercepts);
 }
 
 export async function loadRules(): Promise<void> {
@@ -102,6 +116,7 @@ export function startLive(): void {
       else if (msg.type === "settings") state.settings = msg.settings;
       else if (msg.type === "flows_changed") await run(loadFlows);
       else if (msg.type === "rules") state.rules = msg.rules;
+      else if (msg.type === "intercepts") setIntercepts(msg.intercepts);
     },
     async (open) => {
       const wasClosed = !state.wsOpen;
