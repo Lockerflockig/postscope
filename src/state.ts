@@ -1,4 +1,4 @@
-import { computed, reactive } from "vue";
+import { computed, nextTick, reactive } from "vue";
 import { api, connectWs } from "./api";
 import { i18n, setLang } from "./i18n";
 import { isInterceptPopout, popoutAlive } from "./util/popout";
@@ -21,6 +21,8 @@ export const state = reactive({
   viewSessionId: 0, // session shown in the UI
   flows: [] as FlowSummary[],
   selectedId: null as number | null,
+  detailTab: "request" as "request" | "response" | "diff" | "headers",
+  showShortcuts: false,
   endpointFilter: null as string | null,
   search: "",
   follow: true,
@@ -257,4 +259,14 @@ export function closeDialog(ok: boolean): void {
   dialog.open = false;
   dialog.resolve = null;
   r?.(ok ? (dialog.input !== null ? dialog.input : true) : null);
+}
+
+/** Select the next/previous visible request (delta ±1) or first/last (±Infinity). */
+export function moveSelection(delta: number): void {
+  const list = visibleFlows.value;
+  if (!list.length) return;
+  const i = list.findIndex((f) => f.id === state.selectedId);
+  const j = delta === Infinity ? list.length - 1 : delta === -Infinity ? 0 : i < 0 ? 0 : Math.max(0, Math.min(list.length - 1, i + delta));
+  state.selectedId = list[j].id;
+  nextTick(() => document.querySelector(".flows .row.sel")?.scrollIntoView({ block: "nearest" }));
 }

@@ -55,6 +55,7 @@ Vue-UI (src/)                       spricht nur HTTP/WS mit dem Kern
 | `src/state.ts` | globaler reaktiver Zustand, WS-Handling, Dialoge (eigene statt window.prompt/confirm) |
 | `src/util/detect.ts` | Timestamp- (s/ms/µs/ns, 2000–2100) und Base64-Bild-Erkennung (Signaturen) |
 | `src/util/diff.ts` | Struktureller Diff (Arrays nach Index) |
+| `src/util/menu.ts` / `curl.ts` | Kontextmenü (`openMenu`, `copyText`, `jsonPath`), „als curl kopieren“ (POSIX-Quoting); Menü-Komponente `ContextMenu.vue`, Tastenkürzel in `App.vue` (`onGlobalKey`) |
 | `src/components/` | TopBar, EndpointList, FlowList, FlowDetail, BodyView, JsonNode, ValueView, DiffView, DiffNode, HeadersTable, SettingsDialog, RulesDialog, InterceptPanel (auch als eigenes Fenster `?view=intercept`), ExportDialog, AutomationPanel, NetSimDialog |
 
 ## API (Kern)

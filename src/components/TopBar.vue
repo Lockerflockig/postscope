@@ -140,7 +140,7 @@ const automationLabel = computed(() =>
       <input ref="harInput" type="file" accept=".har,application/json" hidden @change="importHar" />
     </div>
 
-    <input v-model="state.search" class="search" :placeholder="t('Search: path, host, status, #ID, */find/*/userdata, re:…')"
+    <input id="ps-search" v-model="state.search" class="search" @keydown.esc="state.search = ''; ($event.target as HTMLInputElement).blur()" :placeholder="t('Search: path, host, status, #ID, */find/*/userdata, re:…')"
       :title="t('Text = contains; with * or ? = glob on host+path/URL/path; re: = regular expression')" />
 
     <div class="group right">
@@ -152,6 +152,7 @@ const automationLabel = computed(() =>
         {{ state.settings?.capture.enabled ? t("● Capturing") : t("❚❚ Paused") }}
       </button>
       <button @click="launchBrowser">{{ t("Launch browser") }}</button>
+      <button :title="t('Keyboard shortcuts')" @click="state.showShortcuts = true">⌨</button>
       <select v-if="state.settings?.browser.kind === 'chromium'" class="throttle" :class="{ on: state.throttle.preset !== 'off', err: !!state.throttle.error }"
         :value="state.throttle.preset" :title="throttleTitle" @change="setThrottle(($event.target as HTMLSelectElement).value)">
         <option value="off">{{ t("Network: normal") }}</option>

@@ -86,9 +86,9 @@ body.resizing { cursor: col-resize; user-select: none; }
 
 /* ---------- flow list ---------- */
 .follow { font-weight: normal; font-size: 12px; color: var(--dim); display: flex; gap: 4px; align-items: center; }
-.row { display: grid; grid-template-columns: 30px 90px 52px minmax(60px, 1fr) 42px 58px 58px 60px; gap: 6px; padding: 3px 10px; border-bottom: 1px solid var(--line); cursor: pointer; align-items: center; white-space: nowrap; }
+.row { display: grid; grid-template-columns: var(--cols, 30px 90px 52px minmax(60px, 1fr) 42px 58px 58px 60px); gap: 6px; padding: 3px 10px; border-bottom: 1px solid var(--line); cursor: pointer; align-items: center; white-space: nowrap; }
 .row > span { overflow: hidden; text-overflow: ellipsis; }
-.row.head { cursor: default; color: var(--dim); font-size: 11px; background: var(--bg2); }
+.row.head { user-select: none; cursor: default; color: var(--dim); font-size: 11px; background: var(--bg2); }
 .row:not(.head):hover { background: var(--bg2); }
 .row.repeat { background: rgba(168, 120, 255, 0.1); box-shadow: inset 3px 0 0 #a878ff; }
 .row.repeat:hover { background: rgba(168, 120, 255, 0.18); }
@@ -281,3 +281,15 @@ button.rec.on { background: var(--err); color: #fff; }
 .au-res-step { display: flex; gap: 10px; align-items: center; font-size: 12px; padding: 1px 0; flex-wrap: wrap; }
 .au-res-step.err { background: var(--rem-bg); }
 .baseline-mark { color: #f2c94c; margin-left: 2px; }
+.row.head > .col-head { position: relative; overflow: visible; }
+.col-grip { position: absolute; top: -3px; bottom: -3px; width: 10px; cursor: col-resize; z-index: 1; }
+.col-grip.right { right: -8px; }
+.col-grip.left { left: -8px; }
+.col-grip:hover { background: var(--accent); opacity: 0.4; }
+.ctxmenu { position: fixed; z-index: 1000; min-width: 180px; max-width: 420px; background: var(--bg2); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45); padding: 4px 0; font-size: 12px; }
+.ctxitem { display: flex; gap: 16px; justify-content: space-between; padding: 5px 12px; cursor: pointer; white-space: nowrap; }
+.ctxitem:hover { background: var(--bg3); }
+.ctxhint { overflow: hidden; text-overflow: ellipsis; max-width: 220px; font-family: var(--mono); font-size: 11px; }
+.small-link { font-weight: normal; font-size: 11px; margin-left: 8px; }
+.kbd-list { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 8px 0; }
+.kbd-list kbd { font-family: var(--mono); font-size: 11px; background: var(--bg3); border: 1px solid var(--line); border-radius: 3px; padding: 1px 5px; white-space: nowrap; }

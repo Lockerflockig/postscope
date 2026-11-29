@@ -14,6 +14,10 @@ import EndpointList from "./components/EndpointList.vue";
 import FlowList from "./components/FlowList.vue";
 import FlowDetail from "./components/FlowDetail.vue";
 import SettingsDialog from "./components/SettingsDialog.vue";
+import ContextMenu from "./components/ContextMenu.vue";
+import { moveSelection, run } from "./state";
+import { curlForFlow } from "./util/curl";
+import { copyText } from "./util/menu";
 
 const coreLog = ref<string[]>([]);
 
@@ -86,6 +90,94 @@ window.addEventListener("resize", () => {
   widths.value = widths.value.map((w, i) => clampWidth(i, w));
 });
 
+// ---------- keyboard shortcuts (ignored while typing or when a dialog is open) ----------
+const SHORTCUTS: [string, string][] = [
+  ["Ctrl+F  /", "Focus search (Esc clears it)"],
+  ["j  k  ↓  ↑", "Next / previous request"],
+  ["Home  End", "First / last request"],
+  ["1 2 3 4", "Request / Response / Diff / Headers tab"],
+  ["f", "Follow live on/off"],
+  ["c", "Copy the selected request as curl"],
+  ["u", "Copy the URL of the selected request"],
+  ["Esc", "Close dialog / menu"],
+  ["?", "This overview"],
+];
+const anyDialog = () =>
+  dialog.open || state.showSettings || state.showRules || state.showExport || state.showAutomation || state.showNetSim || !!state.lightbox;
+
+function onGlobalKey(e: KeyboardEvent) {
+  if (isInterceptPopout || !state.ready) return;
+  if (e.key === "Escape" && state.showShortcuts) {
+    state.showShortcuts = false;
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+    if (anyDialog()) return;
+    e.preventDefault();
+    (document.getElementById("ps-search") as HTMLInputElement | null)?.select();
+    return;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const el = e.target as HTMLElement | null;
+  if (el && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName))) return;
+  if (anyDialog()) return;
+  const sel = state.selectedId;
+  const flow = state.flows.find((f) => f.id === sel);
+  switch (e.key) {
+    case "/":
+      (document.getElementById("ps-search") as HTMLInputElement | null)?.select();
+      break;
+    case "j":
+      moveSelection(1);
+      break;
+    case "k":
+      moveSelection(-1);
+      break;
+    case "ArrowDown":
+    case "ArrowUp":
+      // only when nothing scrollable has focus (the request list handles it itself)
+      if (el && el !== document.body) return;
+      moveSelection(e.key === "ArrowDown" ? 1 : -1);
+      break;
+    case "Home":
+    case "End":
+      if (el && el !== document.body && !el.classList.contains("flows")) return;
+      moveSelection(e.key === "End" ? Infinity : -Infinity);
+      break;
+    case "1":
+      state.detailTab = "request";
+      break;
+    case "2":
+      if (flow?.kind === "ws") return;
+      state.detailTab = "response";
+      break;
+    case "3":
+      state.detailTab = "diff";
+      break;
+    case "4":
+      state.detailTab = "headers";
+      break;
+    case "f":
+      state.follow = !state.follow;
+      break;
+    case "c":
+      if (!flow || flow.kind === "ws") return;
+      run(async () => copyText(await curlForFlow(flow.id)));
+      break;
+    case "u":
+      if (!flow) return;
+      copyText(`${flow.scheme}://${flow.host}${(flow.scheme === "https" && flow.port === 443) || (flow.scheme === "http" && flow.port === 80) ? "" : ":" + flow.port}${flow.path}${flow.query ? "?" + flow.query : ""}`);
+      break;
+    case "?":
+      state.showShortcuts = !state.showShortcuts;
+      break;
+    default:
+      return;
+  }
+  e.preventDefault();
+}
+window.addEventListener("keydown", onGlobalKey);
+
 onMounted(async () => {
   try {
     await initApi();
@@ -157,6 +249,17 @@ onMounted(async () => {
         </div>
       </div>
     </div>
+    <div v-if="state.showShortcuts" class="modal-bg" @click.self="state.showShortcuts = false">
+      <div class="modal small">
+        <h3>{{ t("Keyboard shortcuts") }}</h3>
+        <div class="kbd-list">
+          <template v-for="[k, d] in SHORTCUTS" :key="k"><kbd>{{ k }}</kbd><span>{{ t(d) }}</span></template>
+        </div>
+        <p class="dim">{{ t("Right-click a request, URL, header or JSON value for copy options.") }}</p>
+        <div class="modal-actions"><button class="primary" @click="state.showShortcuts = false">OK</button></div>
+      </div>
+    </div>
+    <ContextMenu />
     <div class="toasts">
       <div v-for="t in state.toasts" :key="t.id" class="toast" :class="t.kind">{{ t.text }}</div>
     </div>

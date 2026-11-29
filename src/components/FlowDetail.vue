@@ -5,12 +5,15 @@ import { t } from "../i18n";
 import { run, state } from "../state";
 import type { FlowDetail } from "../types";
 import { fmtBytes, fmtDateTime, fmtDuration, methodClass, statusClass } from "../util/format";
+import { toCurl, flowUrl } from "../util/curl";
+import { apiBase } from "../api";
+import { copyText, openMenu } from "../util/menu";
 import BodyView from "./BodyView.vue";
 import DiffView from "./DiffView.vue";
 import HeadersTable from "./HeadersTable.vue";
 
-type Tab = "request" | "response" | "diff" | "headers";
-const tab = ref<Tab>("request");
+// tab lives in the global state so keyboard shortcuts (1-4) can switch it
+const tab = computed({ get: () => state.detailTab, set: (v) => (state.detailTab = v) });
 const flow = ref<FlowDetail | null>(null);
 const loading = ref(false);
 
@@ -63,12 +66,25 @@ watch(isWs, (ws) => {
 // refetch when the selected flow got its response
 watch(() => (state.selectedId !== null ? state.flowVersion[state.selectedId] : 0), () => load(state.selectedId));
 
-const url = computed(() => {
+const url = computed(() => (flow.value ? flowUrl(flow.value) : ""));
+
+async function curl(): Promise<string> {
+  const f = flow.value!;
+  let body: Uint8Array | null = null;
+  if (f.req_size) {
+    const r = await fetch(`${apiBase()}/api/flows/${f.id}/raw/request`);
+    if (r.ok) body = new Uint8Array(await r.arrayBuffer());
+  }
+  return toCurl(f, body);
+}
+function onUrlMenu(e: MouseEvent) {
   const f = flow.value;
-  if (!f) return "";
-  const defPort = (f.scheme === "https" && f.port === 443) || (f.scheme === "http" && f.port === 80);
-  return `${f.scheme}://${f.host}${defPort ? "" : ":" + f.port}${f.path}${f.query ? "?" + f.query : ""}`;
-});
+  if (!f) return;
+  const items = [{ label: t("Copy URL"), action: () => copyText(url.value) }];
+  if (f.kind !== "ws") items.push({ label: t("Copy as curl"), action: async () => copyText(await curl()) });
+  items.push({ label: t("Copy path"), action: () => copyText(f.path + (f.query ? "?" + f.query : "")) });
+  openMenu(e, items);
+}
 </script>
 
 <template>
@@ -76,7 +92,7 @@ const url = computed(() => {
     <div v-if="!flow" class="empty big">{{ loading ? t("Loading …") : t("Select a request") }}</div>
     <template v-else>
       <div class="detail-head">
-        <div class="url">
+        <div class="url" @contextmenu="onUrlMenu">
           <span class="method" :class="methodClass(flow.method)">{{ flow.method }}</span>
           <span class="mono sel-text">{{ url }}</span>
         </div>

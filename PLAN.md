@@ -123,10 +123,10 @@ Debugging- und Analyse-Tool für HTTP-Verkehr eines Test-Browsers: gezielt mitle
 
 - [x] Spaltenbreiten der Panes per Drag, Breiten merken (localStorage, Doppelklick = Standard)
 - [x] Suche in der Request-Liste mit Glob (`*/find/*/userdata`) und `re:`
-- [ ] Spaltenbreiten innerhalb der Request-Liste (Pfad-Spalte) per Drag
+- [x] Spaltenbreiten innerhalb der Request-Liste per Drag am Spaltenkopf (Pfad nimmt den Rest, localStorage `postscope.listCols`, Doppelklick = Standard)
 - [x] Wiederholte Requests hervorheben (gleicher Inhalt wie Vorgänger; ignorierte Felder + Timestamps einstellbar)
 - [ ] Helles Theme / Theme-Umschalter
-- [ ] Tastaturkürzel (Session, Suche, Tabs)
-- [ ] Kontextmenü: Wert kopieren, JSON-Pfad kopieren, als curl kopieren
+- [x] Tastaturkürzel: Strg+F / `/` Suche, j/k ↑/↓ Home/End Auswahl, 1–4 Tabs, f Live folgen, c curl, u URL, `?` Übersicht (⌨ oben)
+- [x] Kontextmenü (Rechtsklick): Request-Zeile (URL, curl, Bodies, Endpunkt), URL im Detail, Header (Wert/Name/Zeile, „Alle kopieren“), JSON-Baum (Wert, kompakt, Schlüssel, JSON-Pfad `$.a[0]["x-y"]`)
 - [ ] Virtuelles Scrollen für lange Listen
 - [ ] Zeitzone/Format für Timestamps einstellbar

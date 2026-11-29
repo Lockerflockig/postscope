@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
 import { t } from "../i18n";
-import { state, visibleFlows } from "../state";
+import { moveSelection, state, visibleFlows } from "../state";
 import { fmtBytes, fmtDuration, fmtTime, methodClass, statusClass } from "../util/format";
+import type { FlowSummary } from "../types";
+import { curlForFlow, rawText } from "../util/curl";
+import { copyText, openMenu, type MenuItem } from "../util/menu";
 
 const scroller = ref<HTMLElement | null>(null);
 const highlightRepeats = computed(() => state.settings?.repeat?.highlight ?? true);
@@ -21,32 +24,96 @@ watch(
   },
 );
 
+// ---------- right-click menu ----------
+function onRowMenu(e: MouseEvent, f: FlowSummary) {
+  state.selectedId = f.id;
+  const defPort = (f.scheme === "https" && f.port === 443) || (f.scheme === "http" && f.port === 80);
+  const url = `${f.scheme}://${f.host}${defPort ? "" : ":" + f.port}${f.path}${f.query ? "?" + f.query : ""}`;
+  const items: MenuItem[] = [];
+  if (f.kind === "ws") {
+    items.push({ label: t("Copy message"), action: async () => copyText(await rawText(f.id, "request")) });
+  } else {
+    items.push(
+      { label: t("Copy URL"), action: () => copyText(url) },
+      { label: t("Copy as curl"), action: async () => copyText(await curlForFlow(f.id)) },
+      { label: t("Copy request body"), action: async () => copyText(await rawText(f.id, "request")) },
+      { label: t("Copy response body"), action: async () => copyText(await rawText(f.id, "response")) },
+    );
+  }
+  items.push({ label: t("Copy endpoint"), hint: f.endpoint, action: () => copyText(f.endpoint) });
+  openMenu(e, items);
+}
+
+// ---------- column widths (Path takes the rest) ----------
+const COLS_KEY = "postscope.listCols";
+// #, time, method, [path], status, duration, size, Δt
+const DEFAULT_COLS = [30, 90, 52, 42, 58, 58, 60];
+const MIN_COL = 24;
+function loadCols(): number[] {
+  try {
+    const w = JSON.parse(localStorage.getItem(COLS_KEY) ?? "null");
+    if (Array.isArray(w) && w.length === DEFAULT_COLS.length && w.every((x) => typeof x === "number" && x >= MIN_COL)) return w;
+  } catch {
+    /* ignore */
+  }
+  return [...DEFAULT_COLS];
+}
+const cols = ref(loadCols());
+const gridCols = computed(() => {
+  const c = cols.value.map((w) => `${w}px`);
+  return [...c.slice(0, 3), "minmax(60px, 1fr)", ...c.slice(3)].join(" ");
+});
+// columns left of Path grow to the right, columns right of Path grow to the left
+function startColDrag(i: number, ev: PointerEvent) {
+  const el = ev.currentTarget as HTMLElement;
+  el.setPointerCapture(ev.pointerId);
+  const startX = ev.clientX;
+  const startW = cols.value[i];
+  const sign = i < 3 ? 1 : -1;
+  document.body.classList.add("resizing");
+  const move = (e: PointerEvent) => {
+    cols.value[i] = Math.max(MIN_COL, Math.min(600, Math.round(startW + sign * (e.clientX - startX))));
+  };
+  const up = () => {
+    el.removeEventListener("pointermove", move);
+    el.removeEventListener("pointerup", up);
+    document.body.classList.remove("resizing");
+    localStorage.setItem(COLS_KEY, JSON.stringify(cols.value));
+  };
+  el.addEventListener("pointermove", move);
+  el.addEventListener("pointerup", up);
+}
+function resetCol(i: number) {
+  cols.value[i] = DEFAULT_COLS[i];
+  localStorage.setItem(COLS_KEY, JSON.stringify(cols.value));
+}
+const HEADS = computed(() => ["#", t("Time"), t("Meth."), t("Path"), t("Status"), t("Duration"), t("Size"), "Δt"]);
+// header index -> index in cols (Path has none)
+const colIndex = (h: number) => (h < 3 ? h : h === 3 ? -1 : h - 1);
+
 function onKey(e: KeyboardEvent) {
-  const list = visibleFlows.value;
-  if (!list.length) return;
-  const i = list.findIndex((f) => f.id === state.selectedId);
-  if (e.key === "ArrowDown") state.selectedId = list[Math.min(list.length - 1, i + 1)].id;
-  else if (e.key === "ArrowUp") state.selectedId = list[Math.max(0, i - 1)].id;
-  else return;
-  e.preventDefault();
-  nextTick(() => scroller.value?.querySelector(".row.sel")?.scrollIntoView({ block: "nearest" }));
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    moveSelection(e.key === "ArrowDown" ? 1 : -1);
+    e.preventDefault();
+  }
 }
 </script>
 
 <template>
-  <section class="pane flows" tabindex="0" @keydown="onKey">
+  <section class="pane flows" tabindex="0" :style="{ '--cols': gridCols }" @keydown="onKey">
     <div class="pane-head">
       <span>Requests ({{ visibleFlows.length }})</span>
       <label class="follow"><input v-model="state.follow" type="checkbox" /> {{ t("Follow live") }}</label>
     </div>
     <div class="row head">
-      <span>#</span><span>{{ t("Time") }}</span><span>{{ t("Meth.") }}</span><span>{{ t("Path") }}</span>
-      <span>{{ t("Status") }}</span><span>{{ t("Duration") }}</span><span>{{ t("Size") }}</span><span>Δt</span>
+      <span v-for="(h, hi) in HEADS" :key="hi" class="col-head">{{ h }}<span v-if="colIndex(hi) >= 0" class="col-grip"
+          :class="hi < 3 ? 'right' : 'left'" :title="t('Drag to change the width, double-click = default')"
+          @pointerdown.stop="startColDrag(colIndex(hi), $event)" @dblclick="resetCol(colIndex(hi))" /></span>
     </div>
     <div ref="scroller" class="list">
       <div v-for="f in visibleFlows" :key="f.id" class="row"
         :class="{ sel: f.id === state.selectedId, repeat: highlightRepeats && f.repeat }"
-        @click="state.selectedId = f.id">
+        @click="state.selectedId = f.id" @contextmenu="onRowMenu($event, f)">
         <span class="dim" :title="highlightRepeats && f.repeat ? t('Repeat: same content as #{id}', { id: f.prev_id ?? '' }) : undefined">{{ f.id }}</span>
         <span class="mono">{{ fmtTime(f.ts) }}</span>
         <span class="method" :class="methodClass(f.method)">{{ f.method }}</span>
