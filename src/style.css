@@ -217,7 +217,9 @@ legend { color: var(--accent); padding: 0 4px; }
 .rule-main { flex: 1; min-width: 0; cursor: pointer; }
 .rule-main .small-info { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rule-name { font-weight: 600; }
-.topbar button.on { border-color: var(--warn); color: var(--warn); }
+/* active state in the top bar (rules on, test running, …): soft tint instead of the blue "on" fill */
+.topbar button.on { background: var(--chg-bg); border-color: rgba(229, 183, 74, 0.5); color: #f0d79a; }
+.topbar button.on:hover { border-color: var(--warn); }
 .rule-mark { color: var(--warn); margin-left: 2px; }
 
 /* ---------- intercept ---------- */
@@ -241,7 +243,7 @@ legend { color: var(--accent); padding: 0 4px; }
 .ic-bodyfield { flex: 1; }
 .ic-bodyfield textarea { flex: 1; min-height: 160px; }
 .topbar button.held { border-color: var(--warn); background: var(--chg-bg); color: var(--warn); }
-.topbar select.throttle.on { border-color: var(--warn); color: var(--warn); }
+.topbar select.throttle.on { background: var(--chg-bg); border-color: rgba(229, 183, 74, 0.5); color: #f0d79a; }
 .topbar select.throttle.err { border-color: var(--err); color: var(--err); }
 
 /* ---------- comments + export ---------- */
