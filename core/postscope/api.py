@@ -107,7 +107,10 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
         core.apply_runtime_options()
         if cfg["api_port"] != old_api:
             notes.append("API-Port wird nach Neustart der App aktiv")
+        refreshed = store.refresh_fingerprints(cfg["repeat"])
         await core.hub.broadcast({"type": "settings", "settings": cfg.values})
+        if refreshed:
+            await core.hub.broadcast({"type": "flows_changed"})
         return {"settings": cfg.values, "notes": notes}
 
     @app.post("/api/capture/toggle")

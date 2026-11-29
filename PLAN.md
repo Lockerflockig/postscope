@@ -75,9 +75,22 @@ Debugging- und Analyse-Tool für HTTP-Verkehr eines Test-Browsers: gezielt mitle
 - [ ] `tc netem` optional (Linux, pkexec)
 - [ ] Firefox-Zertifikat unter Windows/macOS automatisch (NSS-certutil mitliefern)
 
+**Test-Automation (Aufnehmen + Abspielen):**
+- [ ] „Test aufnehmen“: Aktionen im Testbrowser aufzeichnen (goto, click, type, press, wait, scroll), Selektoren CSS/XPath
+- [ ] Skript in der UI bearbeiten (Schritte umsortieren, Pausen, löschen), speichern in DB
+- [ ] Abspielen: n Wiederholungen, Pause zwischen Durchläufen (ms), Standard-Pause zwischen Aktionen, Abbruch bei Fehler an/aus
+- [ ] Ergebnis pro Durchlauf/Schritt (ok, Dauer, Fehler) + Verknüpfung zu den mitgeschnittenen Requests (eigene Session pro Lauf oder Markierung)
+- [ ] Steuerung des Testbrowsers über CDP (Chromium); Firefox ggf. später
+- [ ] Browser nur einfach maskiert (kein Automation-Infobalken, `navigator.webdriver` nicht gesetzt). **Keine** Nachahmung menschlichen Verhaltens: reines Test-/Debugging-Werkzeug
+- [ ] Hinweis beim Öffnen der Automation-Einstellungen: „Nur zum Testen. Vorher Erlaubnis des Seitenbetreibers einholen.“
+- Referenz für Aktions-Typen und Ablauf: `workname1` (Rust/thirtyfour, TOML-Aktionsskript: goto, wait, click+count, type, press+mods, clear, hover, scroll, scroll_to, read, read_attr, eval; Ergebnis-CSV pro Aktion; Query-Timeout)
+
 ## Polishing (laufend, nach den Funktionen)
 
-- [ ] Spaltenbreiten der Panes per Drag, Breiten merken
+- [x] Spaltenbreiten der Panes per Drag, Breiten merken (localStorage, Doppelklick = Standard)
+- [x] Suche in der Request-Liste mit Glob (`*/find/*/userdata`) und `re:`
+- [ ] Spaltenbreiten innerhalb der Request-Liste (Pfad-Spalte) per Drag
+- [x] Wiederholte Requests hervorheben (gleicher Inhalt wie Vorgänger; ignorierte Felder + Timestamps einstellbar)
 - [ ] Helles Theme / Theme-Umschalter
 - [ ] Tastaturkürzel (Session, Suche, Tabs)
 - [ ] Kontextmenü: Wert kopieren, JSON-Pfad kopieren, als curl kopieren

@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { state, visibleFlows } from "../state";
 import { fmtBytes, fmtDuration, fmtTime, statusClass } from "../util/format";
 
 const scroller = ref<HTMLElement | null>(null);
+const highlightRepeats = computed(() => state.settings?.repeat?.highlight ?? true);
 
 watch(
   () => visibleFlows.value.length,
@@ -37,9 +38,10 @@ function onKey(e: KeyboardEvent) {
       <span>Status</span><span>Dauer</span><span>Größe</span><span>Δt</span>
     </div>
     <div ref="scroller" class="list">
-      <div v-for="f in visibleFlows" :key="f.id" class="row" :class="{ sel: f.id === state.selectedId }"
+      <div v-for="f in visibleFlows" :key="f.id" class="row"
+        :class="{ sel: f.id === state.selectedId, repeat: highlightRepeats && f.repeat }"
         @click="state.selectedId = f.id">
-        <span class="dim">{{ f.id }}</span>
+        <span class="dim" :title="highlightRepeats && f.repeat ? 'Wiederholung: gleicher Inhalt wie #' + f.prev_id : undefined">{{ f.id }}</span>
         <span class="mono">{{ fmtTime(f.ts) }}</span>
         <span class="method" :class="'m-' + f.method">{{ f.method }}</span>
         <span class="path" :title="f.host + f.path + (f.query ? '?' + f.query : '')">

@@ -94,6 +94,7 @@ export function startLive(): void {
       if (msg.type === "flow") upsertFlow(msg.flow);
       else if (msg.type === "sessions") await run(loadSessions);
       else if (msg.type === "settings") state.settings = msg.settings;
+      else if (msg.type === "flows_changed") await run(loadFlows);
     },
     async (open) => {
       const wasClosed = !state.wsOpen;
@@ -125,11 +126,38 @@ export const endpoints = computed(() => {
   return [...map.values()].sort((a, b) => b.last - a.last);
 });
 
+// Search with * or ? (glob, * also matches "/") or "re:" (regex) is matched against
+// host+path and the full URL, like the capture filter. Otherwise substring search.
+function patternMatcher(q: string): ((f: FlowSummary) => boolean) | null {
+  let rx: RegExp;
+  try {
+    if (q.startsWith("re:")) {
+      rx = new RegExp(q.slice(3), "i");
+    } else if (/[*?]/.test(q)) {
+      const src = q.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+      rx = new RegExp(`^${src}$`, "i");
+    } else {
+      return null;
+    }
+  } catch {
+    return () => false; // invalid regex while typing
+  }
+  return (f) => {
+    const hostPath = f.host + f.path;
+    const url = `${f.scheme}://${f.host}${f.path}${f.query ? "?" + f.query : ""}`;
+    // glob also matches the bare path, so "*/find/*/userdata" works without the host
+    return rx.test(hostPath) || rx.test(url) || rx.test(f.path);
+  };
+}
+
 export const visibleFlows = computed(() => {
-  const q = state.search.trim().toLowerCase();
+  const raw = state.search.trim();
+  const q = raw.toLowerCase();
+  const match = raw ? patternMatcher(raw) : null;
   return state.flows.filter((f) => {
     if (state.endpointFilter && f.endpoint !== state.endpointFilter) return false;
     if (!q) return true;
+    if (match) return match(f);
     return (
       f.path.toLowerCase().includes(q) ||
       f.host.toLowerCase().includes(q) ||

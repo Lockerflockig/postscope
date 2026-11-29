@@ -77,7 +77,7 @@ function fmtSession(id: number, name: string, count: number) {
       <button title="Session löschen" @click="deleteSession">🗑</button>
     </div>
 
-    <input v-model="state.search" class="search" placeholder="Suche: Pfad, Host, Status, #ID" />
+    <input v-model="state.search" class="search" placeholder="Suche: Pfad, Host, Status, #ID, */find/*/userdata, re:…" title="Text = enthält; mit * oder ? = Glob auf Host+Pfad/URL/Pfad; re: = regulärer Ausdruck" />
 
     <div class="group right">
       <span class="pill" :class="state.wsOpen && state.status?.proxy_running ? 'ok' : 'bad'"

@@ -33,6 +33,14 @@ DEFAULTS: dict[str, Any] = {
         "extra_args": "",
         "start_url": "about:blank",
     },
+    # Repeated requests: same endpoint + same body/query as the previous request
+    "repeat": {
+        "highlight": True,
+        # Values that look like timestamps don't count as a difference
+        "ignore_timestamps": True,
+        # Keys (any depth, body and query, case-insensitive) that don't count as a difference
+        "ignore_keys": ["t", "ts", "_", "timestamp", "nonce", "requestid", "request_id"],
+    },
     # Phase 2: how long intercepted flows are held before auto release (0 = never)
     "intercept_timeout_s": 60,
     "ui": {

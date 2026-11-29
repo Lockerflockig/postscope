@@ -10,6 +10,63 @@ import SettingsDialog from "./components/SettingsDialog.vue";
 
 const coreLog = ref<string[]>([]);
 
+// ---------- resizable panes (widths of endpoint + flow list, detail takes the rest) ----------
+const WIDTHS_KEY = "postscope.paneWidths";
+const DEFAULT_WIDTHS = [250, 520];
+const MIN_WIDTHS = [140, 260];
+const MIN_DETAIL = 300;
+const panesEl = ref<HTMLElement | null>(null);
+
+function loadWidths(): number[] {
+  try {
+    const w = JSON.parse(localStorage.getItem(WIDTHS_KEY) ?? "null");
+    if (Array.isArray(w) && w.length === 2 && w.every((x) => typeof x === "number" && x > 0)) return w;
+  } catch {
+    /* ignore broken value */
+  }
+  return [...DEFAULT_WIDTHS];
+}
+const widths = ref<number[]>(loadWidths());
+const saveWidths = () => localStorage.setItem(WIDTHS_KEY, JSON.stringify(widths.value));
+
+function clampWidth(i: number, w: number): number {
+  const total = panesEl.value?.clientWidth ?? window.innerWidth;
+  const other = widths.value[1 - i];
+  const max = total - other - 10 - MIN_DETAIL;
+  return Math.round(Math.max(MIN_WIDTHS[i], Math.min(w, max)));
+}
+
+function startDrag(i: number, ev: PointerEvent): void {
+  const el = ev.currentTarget as HTMLElement;
+  el.setPointerCapture(ev.pointerId);
+  const startX = ev.clientX;
+  const startW = widths.value[i];
+  document.body.classList.add("resizing");
+  const move = (e: PointerEvent) => {
+    widths.value[i] = clampWidth(i, startW + e.clientX - startX);
+  };
+  const up = () => {
+    el.removeEventListener("pointermove", move);
+    el.removeEventListener("pointerup", up);
+    el.removeEventListener("pointercancel", up);
+    document.body.classList.remove("resizing");
+    saveWidths();
+  };
+  el.addEventListener("pointermove", move);
+  el.addEventListener("pointerup", up);
+  el.addEventListener("pointercancel", up);
+}
+
+function resetWidth(i: number): void {
+  widths.value[i] = clampWidth(i, DEFAULT_WIDTHS[i]);
+  saveWidths();
+}
+
+// keep the detail pane visible when the window gets smaller (not persisted)
+window.addEventListener("resize", () => {
+  widths.value = widths.value.map((w, i) => clampWidth(i, w));
+});
+
 onMounted(async () => {
   try {
     await initApi();
@@ -40,9 +97,11 @@ onMounted(async () => {
   </div>
   <div v-else class="layout">
     <TopBar />
-    <main class="panes">
+    <main ref="panesEl" class="panes" :style="{ gridTemplateColumns: `${widths[0]}px 5px ${widths[1]}px 5px minmax(${MIN_DETAIL}px, 1fr)` }">
       <EndpointList />
+      <div class="splitter" title="Ziehen zum Ändern der Breite, Doppelklick = Standard" @pointerdown="startDrag(0, $event)" @dblclick="resetWidth(0)" />
       <FlowList />
+      <div class="splitter" title="Ziehen zum Ändern der Breite, Doppelklick = Standard" @pointerdown="startDrag(1, $event)" @dblclick="resetWidth(1)" />
       <FlowDetail />
     </main>
     <SettingsDialog v-if="state.showSettings" />

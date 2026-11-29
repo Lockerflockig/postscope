@@ -19,6 +19,7 @@ export interface FlowSummary {
   error: string | null;
   prev_id: number | null;
   dt_prev_ms: number | null;
+  repeat: boolean; // same body/query as the previous request of this endpoint
 }
 
 export type BodyKind =
@@ -68,6 +69,7 @@ export interface Settings {
   };
   browser: { kind: "chromium" | "firefox"; path: string; profile_dir: string; extra_args: string; start_url: string };
   intercept_timeout_s: number;
+  repeat: { highlight: boolean; ignore_timestamps: boolean; ignore_keys: string[] };
   ui: { mask_headers: boolean; mask_list: string[]; tree_expand_depth: number };
 }
 

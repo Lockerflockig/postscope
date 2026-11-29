@@ -8,6 +8,7 @@ const s = reactive<Settings>(JSON.parse(JSON.stringify(state.settings)));
 const include = ref(s.capture.include.join("\n"));
 const exclude = ref(s.capture.exclude.join("\n"));
 const maskList = ref(s.ui.mask_list.join(", "));
+const ignoreKeys = ref(s.repeat.ignore_keys.join(", "));
 const detected = ref<{ chromium: string[]; firefox: string[] } | null>(null);
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
@@ -27,6 +28,7 @@ async function save() {
   s.capture.include = lines(include.value);
   s.capture.exclude = lines(exclude.value);
   s.ui.mask_list = maskList.value.split(",").map((x) => x.trim()).filter(Boolean);
+  s.repeat.ignore_keys = ignoreKeys.value.split(",").map((x) => x.trim()).filter(Boolean);
   const r = await run(() => api.put<{ settings: Settings; notes: string[] }>("/api/settings", s));
   if (r) {
     state.settings = r.settings;
@@ -133,6 +135,17 @@ async function save() {
         <div class="field inline">
           <span>JSON-Baum aufklappen bis Ebene</span>
           <input v-model.number="s.ui.tree_expand_depth" type="number" min="0" max="20" />
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Wiederholungen</legend>
+        <label class="check"><input v-model="s.repeat.highlight" type="checkbox" /> Wiederholte Requests hervorheben</label>
+        <small>Gleicher Endpunkt und gleicher Inhalt (Body + Query) wie der vorherige Request dieses Endpunkts.</small>
+        <label class="check"><input v-model="s.repeat.ignore_timestamps" type="checkbox" /> Timestamps nicht als Unterschied werten</label>
+        <div class="field">
+          <span>Ignorierte Felder (Body und Query, jede Ebene)</span>
+          <input v-model="ignoreKeys" placeholder="t, ts, nonce" />
         </div>
       </fieldset>
 

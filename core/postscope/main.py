@@ -27,6 +27,7 @@ class Core:
         self.confdir = data_dir / "mitmproxy"
         self.config = Config(data_dir)
         self.store = Store(data_dir / "postscope.sqlite")
+        self.store.refresh_fingerprints(self.config["repeat"])
         self.hub = Hub()
         self.master: DumpMaster | None = None
         self.proxy_running = False

@@ -9,6 +9,7 @@ from typing import Awaitable, Callable
 from mitmproxy import http
 
 from .config import Config
+from .fingerprint import fingerprint
 from .store import Store
 
 # Path segments that look like IDs get replaced by {id} so that
@@ -116,6 +117,7 @@ class Capture:
                 "body": body,
                 "size": size,
                 "truncated": truncated,
+                "fp": fingerprint(body, req.headers.get("content-type", ""), query, self.config["repeat"]),
             }
         )
         flow.metadata["postscope_id"] = summary["id"]

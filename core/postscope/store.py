@@ -62,8 +62,44 @@ class Store:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.executescript(SCHEMA)
+        self._migrate()
         self.db.commit()
         self.current_session_id = self._init_current_session()
+
+    def _migrate(self) -> None:
+        cols = {r["name"] for r in self.db.execute("PRAGMA table_info(flows)").fetchall()}
+        if "req_fp" not in cols:
+            self.db.execute("ALTER TABLE flows ADD COLUMN req_fp TEXT")
+
+    def get_meta(self, key: str) -> str | None:
+        row = self.db.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        return row["value"] if row else None
+
+    def set_meta(self, key: str, value: str) -> None:
+        self.db.execute(
+            "INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (key, value),
+        )
+        self.db.commit()
+
+    # ---------- fingerprints (repeat detection) ----------
+    def refresh_fingerprints(self, opts: dict, force: bool = False) -> bool:
+        """Recompute all request fingerprints when the repeat options changed. Returns True if done."""
+        from .fingerprint import fingerprint, options_key
+
+        key = options_key(opts)
+        if not force and self.get_meta("fp_options") == key:
+            missing = self.db.execute("SELECT 1 FROM flows WHERE req_fp IS NULL LIMIT 1").fetchone()
+            if not missing:
+                return False
+        rows = self.db.execute("SELECT id, req_body, req_ctype, query FROM flows").fetchall()
+        self.db.executemany(
+            "UPDATE flows SET req_fp=? WHERE id=?",
+            [(fingerprint(r["req_body"], r["req_ctype"], r["query"], opts), r["id"]) for r in rows],
+        )
+        self.db.commit()
+        self.set_meta("fp_options", key)
+        return True
 
     # ---------- sessions ----------
     def _init_current_session(self) -> int:
@@ -127,8 +163,8 @@ class Store:
         ).fetchone()
         cur = self.db.execute(
             "INSERT INTO flows(session_id, ts, method, scheme, host, port, path, query, endpoint, "
-            "http_version, req_headers, req_ctype, req_body, req_size, req_truncated, prev_id) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "http_version, req_headers, req_ctype, req_body, req_size, req_truncated, prev_id, req_fp) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 sid,
                 data["ts"],
@@ -146,6 +182,7 @@ class Store:
                 data["size"],
                 int(data["truncated"]),
                 prev["id"] if prev else None,
+                data.get("fp"),
             ),
         )
         self.db.commit()
@@ -182,7 +219,11 @@ class Store:
 
     def list_flows(self, session_id: int | None = None, ids: list[int] | None = None, limit: int = 5000) -> list[dict]:
         cols = ", ".join(f"f.{c.strip()}" for c in SUMMARY_COLS.split(","))
-        sql = f"SELECT {cols}, p.ts AS prev_ts FROM flows f LEFT JOIN flows p ON p.id = f.prev_id"
+        sql = (
+            f"SELECT {cols}, p.ts AS prev_ts, "
+            "(f.req_fp IS NOT NULL AND f.req_fp = p.req_fp) AS repeat "
+            "FROM flows f LEFT JOIN flows p ON p.id = f.prev_id"
+        )
         args: list[Any] = []
         if ids is not None:
             sql += f" WHERE f.id IN ({','.join('?' * len(ids))})"
@@ -197,6 +238,7 @@ class Store:
             d = dict(r)
             prev_ts = d.pop("prev_ts")
             d["dt_prev_ms"] = (d["ts"] - prev_ts) * 1000 if prev_ts is not None else None
+            d["repeat"] = bool(d["repeat"])
             out.append(d)
         return out
 
