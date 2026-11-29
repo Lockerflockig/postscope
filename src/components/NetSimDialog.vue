@@ -16,7 +16,7 @@ const PRESET_LABELS: Record<string, string> = {
   wifi_busy: "Busy Wi-Fi",
 };
 
-const p = reactive<NetSimProfile>({ ...EMPTY, ...(state.netsim.profile ?? state.netsim.presets.mobile_weak ?? {}) });
+const p = reactive<NetSimProfile>({ ...EMPTY, ...(state.netsim.draft ?? state.netsim.profile ?? state.netsim.presets.mobile_weak ?? {}) });
 const busy = ref(false);
 const now = ref(Date.now());
 const timer = setInterval(() => (now.value = Date.now()), 500);

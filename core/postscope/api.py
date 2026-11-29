@@ -18,6 +18,7 @@ from .config import APP_NAME, VERSION
 from .automation import DEFAULT_RUN, to_json, to_selenium, to_toml
 from .cdp import CdpError
 from . import har
+from . import scenario
 from .export import RENDERERS, export
 from .rules import DEFAULT_PARAMS, FIXED_PHASE, normalize_rule
 from .throttle import PRESETS, custom_conditions
@@ -335,6 +336,75 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
         else:
             raise HTTPException(400, tr("Unknown profile: {name}", name=preset))
         return await core.throttle.set(preset, conditions)
+
+    # ---------- scenarios: rules + portable settings + profiles + tests in one file ----------
+    @app.post("/api/scenario/export")
+    def scenario_export(payload: dict = Body(...)) -> Response:
+        parts = [p for p in (payload.get("parts") or scenario.PARTS) if p in scenario.PARTS]
+        netsim_profile = core.netsim.profile or core.netsim.draft
+        data = scenario.build(
+            name=str(payload.get("name") or "").strip(), note=str(payload.get("note") or ""), parts=parts,
+            rules=store.list_rules(), settings=cfg.values, netsim_profile=netsim_profile,
+            throttle_preset=core.throttle.preset, scripts=store.list_scripts(),
+        )
+        return Response(content=json.dumps(data, ensure_ascii=False, indent=2).encode(), media_type="application/json")
+
+    @app.post("/api/scenario/preview")
+    def scenario_preview(payload: dict = Body(...)) -> dict:
+        try:
+            return scenario.summary(scenario.parse(payload.get("scenario")))
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.post("/api/scenario/import")
+    async def scenario_import(payload: dict = Body(...)) -> dict:
+        try:
+            parsed = scenario.parse(payload.get("scenario"))
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        parts = set(payload.get("parts") or [])
+        mode = payload.get("rules_mode", "add")
+        notes: list[str] = [m for part, m in parsed["problems"] if part in parts]
+        done: list[str] = []
+
+        if "rules" in parts and "rules" in parsed:
+            existing = store.list_rules()
+            if mode == "replace":
+                for r in existing:
+                    store.delete_rule(r["id"])
+                existing = []
+            by_name = {r["name"]: r["id"] for r in existing}
+            for r in parsed["rules"]:
+                store.save_rule(r, by_name.get(r["name"]))
+            await rules_changed()
+            done.append(tr("{n} rules", n=len(parsed["rules"])))
+
+        if "settings" in parts and parsed.get("settings"):
+            r = await put_settings(parsed["settings"])
+            notes += r["notes"]
+            done.append(tr("settings"))
+
+        if "netsim" in parts and parsed.get("netsim"):
+            core.netsim.draft = parsed["netsim"]
+            await core.netsim._changed()
+            done.append(tr("packet simulation profile"))
+            notes.append(tr("Packet simulation: the profile is loaded in the dialog, start it there (needs root)."))
+
+        if "throttle" in parts and parsed.get("throttle"):
+            try:
+                await put_throttle({"preset": parsed["throttle"]})
+                done.append(tr("browser throttling"))
+            except Exception as e:  # noqa: BLE001  (no browser with DevTools port etc.)
+                notes.append(tr("Browser throttling not applied: {err}", err=getattr(e, "detail", e)))
+
+        if "tests" in parts and parsed.get("tests"):
+            by_name = {s["name"]: s["id"] for s in store.list_scripts()}
+            for s in parsed["tests"]:
+                store.save_script(s["name"], s["steps"], {**DEFAULT_RUN, **s["settings"]}, by_name.get(s["name"]))
+            await _scripts_changed()
+            done.append(tr("{n} tests", n=len(parsed["tests"])))
+
+        return {"done": done, "notes": notes}
 
     # ---------- packet simulation (Linux tc netem via root helper) ----------
     @app.get("/api/netsim")

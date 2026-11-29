@@ -35,6 +35,8 @@ class NetSim:
     def __init__(self, broadcast: Broadcast | None = None):
         self.broadcast = broadcast
         self.profile: dict | None = None
+        # profile from an imported scenario: pre-fills the dialog, never started automatically (root)
+        self.draft: dict | None = None
         self.running = False
         self.starting = False
         self.interfaces: list[str] = []
@@ -61,6 +63,7 @@ class NetSim:
             "running": self.running,
             "starting": self.starting,
             "profile": self.profile,
+            "draft": self.draft,
             "interfaces": self.interfaces,
             "mode": self.mode,
             "outage_left_s": round(self.outage_until - time.time(), 1) if self.outage_until and self.outage_until > time.time() else 0,

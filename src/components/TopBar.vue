@@ -172,6 +172,7 @@ const automationLabel = computed(() =>
       <button :title="t('Record tests and replay them repeatedly (Chromium)')" :class="{ on: state.automation.mode !== 'idle' }"
         @click="openAutomation">{{ automationLabel }}</button>
       <button :title="t('Export a report as HTML, Markdown or JSON')" @click="state.showExport = true">{{ t("Export") }}</button>
+      <button :title="t('Export or import a scenario (rules, settings, simulation profiles, tests)')" @click="state.showScenario = true">⇅ {{ t("Scenario") }}</button>
       <button :title="t('Settings')" @click="state.showSettings = true">⚙</button>
     </div>
   </header>

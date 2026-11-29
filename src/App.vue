@@ -9,6 +9,7 @@ import InterceptPanel from "./components/InterceptPanel.vue";
 import ExportDialog from "./components/ExportDialog.vue";
 import AutomationPanel from "./components/AutomationPanel.vue";
 import NetSimDialog from "./components/NetSimDialog.vue";
+import ScenarioDialog from "./components/ScenarioDialog.vue";
 import TopBar from "./components/TopBar.vue";
 import EndpointList from "./components/EndpointList.vue";
 import FlowList from "./components/FlowList.vue";
@@ -103,7 +104,7 @@ const SHORTCUTS: [string, string][] = [
   ["?", "This overview"],
 ];
 const anyDialog = () =>
-  dialog.open || state.showSettings || state.showRules || state.showExport || state.showAutomation || state.showNetSim || !!state.lightbox;
+  dialog.open || state.showSettings || state.showRules || state.showExport || state.showAutomation || state.showNetSim || state.showScenario || !!state.lightbox;
 
 function onGlobalKey(e: KeyboardEvent) {
   if (isInterceptPopout || !state.ready) return;
@@ -235,6 +236,7 @@ onMounted(async () => {
     <ExportDialog v-if="state.showExport" />
     <AutomationPanel v-if="state.showAutomation" />
     <NetSimDialog v-if="state.showNetSim" />
+    <ScenarioDialog v-if="state.showScenario" />
     <InterceptPanel v-if="state.showIntercepts && state.intercepts.length" />
     <div v-if="state.lightbox" class="lightbox" @click="state.lightbox = null">
       <img :src="state.lightbox" />

@@ -241,6 +241,7 @@ export interface NetSimStatus {
   running: boolean;
   starting: boolean;
   profile: NetSimProfile | null;
+  draft: NetSimProfile | null; // from an imported scenario, not started yet
   interfaces: string[];
   mode: string;
   outage_left_s: number;

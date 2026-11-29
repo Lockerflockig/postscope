@@ -101,6 +101,8 @@ Debugging- und Analyse-Tool für HTTP-Verkehr eines Test-Browsers: gezielt mitle
 - [x] Baseline: Request pro Endpunkt als feste Vergleichsreferenz (☆/★ im Detail, ★ in der Liste, Diff vergleicht standardmäßig damit; Tabelle `baselines`)
 - [x] `tc netem` (Linux, pkexec) → siehe Paket-Simulation
 - [ ] Firefox-Zertifikat unter Windows/macOS automatisch (NSS-certutil mitliefern)
+- [x] Szenarien (⇅ Szenario oben): Regeln, portable Einstellungen (ohne Ports, Browser-Pfad, Profilordner, DevTools-Port, Mitschnitt an/aus), Paket-Sim-Profil, Drosselungs-Preset und Testskripte als `.postscope.json`. Import mit Vorschau, Teile einzeln wählbar, Regeln hinzufügen (gleicher Name = ersetzen) oder alle ersetzen; Paket-Sim-Profil wird nur in den Dialog geladen (`draft`), nicht gestartet
+- [x] README auf Englisch und auf aktuellen Stand
 
 **Test-Automation (Aufnehmen + Abspielen)** ✅ (`core/postscope/automation/`, Panel „Automation“):
 - [x] Aufnahme im aktiven Tab des Testbrowsers über CDP (Seitenskript `recorder.js` + Binding): goto, click, type (letzter Wert pro Feld, Passwortfelder als `secret`), select, press (Sondertasten + Kombis), scroll; Navigation nach Klick wird nicht als goto aufgenommen
@@ -125,7 +127,6 @@ Debugging- und Analyse-Tool für HTTP-Verkehr eines Test-Browsers: gezielt mitle
 - [x] Suche in der Request-Liste mit Glob (`*/find/*/userdata`) und `re:`
 - [x] Spaltenbreiten innerhalb der Request-Liste per Drag am Spaltenkopf (Pfad nimmt den Rest, localStorage `postscope.listCols`, Doppelklick = Standard)
 - [x] Wiederholte Requests hervorheben (gleicher Inhalt wie Vorgänger; ignorierte Felder + Timestamps einstellbar)
-- [ ] Helles Theme / Theme-Umschalter
 - [x] Tastaturkürzel: Strg+F / `/` Suche, j/k ↑/↓ Home/End Auswahl, 1–4 Tabs, f Live folgen, c curl, u URL, `?` Übersicht (⌨ oben)
 - [x] Kontextmenü (Rechtsklick): Request-Zeile (URL, curl, Bodies, Endpunkt), URL im Detail, Header (Wert/Name/Zeile, „Alle kopieren“), JSON-Baum (Wert, kompakt, Schlüssel, JSON-Pfad `$.a[0]["x-y"]`)
 - [x] Virtuelles Scrollen in der Request-Liste (feste Zeilenhöhe 24 px, nur sichtbare Zeilen + Puffer; getestet mit 20 000 Einträgen)

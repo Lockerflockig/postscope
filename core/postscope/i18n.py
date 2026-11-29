@@ -49,6 +49,19 @@ DE: dict[str, str] = {
     "certificate and confirm 'Trust this CA to identify websites'. This is needed only once per test profile.":
         "Zertifikat konnte nicht automatisch installiert werden. Auf der geöffneten Seite mitm.it das "
         "Firefox-Zertifikat herunterladen und 'Websites identifizieren' bestätigen. Das ist pro Testprofil nur einmal nötig.",
+    "Not a PostScope scenario file": "Keine PostScope-Szenario-Datei",
+    "not an object": "kein Objekt",
+    "Rule {n} skipped: {err}": "Regel {n} übersprungen: {err}",
+    "Packet simulation profile skipped: {err}": "Profil der Paket-Simulation übersprungen: {err}",
+    "Test {n} skipped: no steps": "Test {n} übersprungen: keine Schritte",
+    "{n} rules": "{n} Regeln",
+    "settings": "Einstellungen",
+    "packet simulation profile": "Profil der Paket-Simulation",
+    "Packet simulation: the profile is loaded in the dialog, start it there (needs root).":
+        "Paket-Simulation: Das Profil ist im Dialog geladen, dort starten (braucht Root).",
+    "browser throttling": "Browser-Drosselung",
+    "Browser throttling not applied: {err}": "Browser-Drosselung nicht gesetzt: {err}",
+    "{n} tests": "{n} Tests",
     "Snap browser detected: the test profile is stored in {path} (snaps can't read hidden folders).":
         "Snap-Browser erkannt: Das Testprofil liegt in {path} (Snaps können keine versteckten Ordner lesen).",
     "Certificate accepted in the test profile via SPKI pinning": "Zertifikat per SPKI-Pinning im Testprofil akzeptiert",

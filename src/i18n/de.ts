@@ -349,6 +349,35 @@ export const de: Record<string, string> = {
   "Apply changes": "Änderungen übernehmen",
   "Start (root)": "Starten (Root)",
 
+  // ---------- scenarios ----------
+  Scenario: "Szenario",
+  "Settings (filters, repeat detection, masking, language …)": "Einstellungen (Filter, Wiederholungs-Erkennung, Maskierung, Sprache …)",
+  "Packet simulation profile": "Profil der Paket-Simulation",
+  "Browser throttling": "Browser-Drosselung",
+  "Test scripts": "Testskripte",
+  "{n} rules": "{n} Regeln",
+  "{n} tests": "{n} Tests",
+  "without ports, browser path and profile folder": "ohne Ports, Browser-Pfad und Profilordner",
+  "last used profile": "zuletzt verwendetes Profil",
+  "none used yet": "noch keins verwendet",
+  "Scenario exported": "Szenario exportiert",
+  "Not a PostScope scenario file": "Keine PostScope-Szenario-Datei",
+  "Imported: {list}": "Importiert: {list}",
+  "A scenario file holds rules, settings and simulation profiles, to reuse a test setup or move it to another machine.":
+    "Eine Szenario-Datei enthält Regeln, Einstellungen und Simulationsprofile, um einen Testaufbau wiederzuverwenden oder auf einen anderen Rechner zu bringen.",
+  Import: "Import",
+  Description: "Beschreibung",
+  "Note (what this scenario reproduces)": "Notiz (was dieses Szenario nachstellt)",
+  "Export scenario": "Szenario exportieren",
+  "Choose file …": "Datei wählen …",
+  "not in the file": "nicht in der Datei",
+  "loaded into the dialog, not started": "wird in den Dialog geladen, nicht gestartet",
+  "max. {n}×": "max. {n}×",
+  "Add (same name = replace)": "Hinzufügen (gleicher Name = ersetzen)",
+  "Replace all current rules": "Alle aktuellen Regeln ersetzen",
+  "Export or import a scenario (rules, settings, simulation profiles, tests)":
+    "Szenario exportieren oder importieren (Regeln, Einstellungen, Simulationsprofile, Tests)",
+
   // ---------- context menu / shortcuts ----------
   "Copied ({n} characters)": "Kopiert ({n} Zeichen)",
   "Copy value": "Wert kopieren",
