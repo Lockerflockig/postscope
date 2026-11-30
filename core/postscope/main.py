@@ -83,7 +83,9 @@ class Core:
         # manipulated result and which rules fired
         self.master.addons.add(LanGuard(self.config))
         self.master.addons.add(self.rules)
-        self.master.addons.add(Capture(self.config, self.store, self.hub.broadcast))
+        capture = Capture(self.config, self.store, self.hub.broadcast)
+        self.rules.capture_now = capture.request
+        self.master.addons.add(capture)
 
         app = create_app(self, ui_dir)
         server = uvicorn.Server(

@@ -367,6 +367,23 @@ export const de: Record<string, string> = {
     "Nur private Netzwerke dürfen sich verbinden, und Geräte erreichen über den Proxy keine lokalen Dienste dieses PCs. Windows fragt eventuell einmal nach Netzwerkzugriff. Danach wieder ausschalten.",
   "Sent by another device in the network": "Von einem anderen Gerät im Netzwerk gesendet",
 
+  // ---------- cut upload ----------
+  "Cut upload": "Upload abbrechen",
+  "Dead zone in the middle of the upload: the server gets the headers (with the full Content-Length) and only part of the body, then the connection goes silent and is cut. The note on the request says what the server did meanwhile.":
+    "Funkloch mitten im Upload: Der Server bekommt die Header (mit der vollen Content-Length) und nur einen Teil des Bodys, dann wird die Verbindung stumm und schließlich getrennt. Die Notiz am Request sagt, was der Server in der Zeit getan hat.",
+  "upload cut at {v}": "Upload abgebrochen bei {v}",
+  "hangs {s} s": "hängt {s} s",
+  "Send to the server": "An den Server senden",
+  "a percentage of the body": "einen Prozentsatz des Bodys",
+  "the first bytes of the body": "die ersten Bytes des Bodys",
+  "0 = only the headers. The server always sees the full Content-Length, so it waits for the rest.":
+    "0 = nur die Header. Der Server sieht immer die volle Content-Length und wartet deshalb auf den Rest.",
+  "Dead zone (s)": "Funkloch (s)",
+  "For this long neither the app nor the server get anything; then both connections are cut.":
+    "So lange bekommen weder App noch Server etwas; danach werden beide Verbindungen getrennt.",
+  "New connections to the host fail meanwhile, open WebSockets are cut (0 = only this request).":
+    "Neue Verbindungen zum Host scheitern solange, offene WebSockets werden getrennt (0 = nur dieser Request).",
+
   // ---------- upstream proxy ----------
   "Upstream proxy (corporate proxy), empty = direct": "Upstream-Proxy (Firmen-Proxy), leer = direkt",
   "Proxy credentials (optional, user:password)": "Proxy-Zugangsdaten (optional, benutzer:passwort)",

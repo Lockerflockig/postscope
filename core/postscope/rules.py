@@ -22,9 +22,10 @@ from .config import Config
 from .intercept import Interceptor
 from .store import Store
 from .i18n import tr
+from .partial import send_partial
 
 ACTIONS = ("intercept", "block", "respond", "delay", "bandwidth", "fail", "drop_response", "truncate",
-           "headers", "replace", "redirect")
+           "headers", "replace", "redirect", "cut_upload")
 PHASES = ("request", "response")
 
 DEFAULT_PARAMS: dict[str, dict[str, Any]] = {
@@ -54,10 +55,13 @@ DEFAULT_PARAMS: dict[str, dict[str, Any]] = {
     "replace": {"find": "", "replace": "", "regex": False, "target": "body"},
     # send the request to another server: scheme://host[:port][/path prefix]; path + query stay
     "redirect": {"target": "", "keep_host": False},
+    # dead zone in the middle of the upload: the server gets the headers and only part of the body
+    # (mode percent|bytes, value), then both sides hang for hang_s and are cut; outage_s like drop_response
+    "cut_upload": {"mode": "percent", "value": 50, "hang_s": 15, "outage_s": 15},
 }
 # Phase is fixed for most actions
 FIXED_PHASE = {"block": "request", "respond": "request", "fail": "request", "drop_response": "response", "truncate": "response",
-               "redirect": "request"}
+               "redirect": "request", "cut_upload": "request"}
 
 
 def normalize_rule(data: dict) -> dict:
@@ -81,6 +85,14 @@ def normalize_rule(data: dict) -> dict:
             params["target"] = "body"
         if params["target"] == "url":
             phase = "request"
+    if action == "cut_upload":
+        if params.get("mode") not in ("percent", "bytes"):
+            params["mode"] = "percent"
+        for k in ("value", "hang_s", "outage_s"):
+            try:
+                params[k] = max(0.0, float(params.get(k) or 0))
+            except (TypeError, ValueError) as e:
+                raise ValueError(tr("{name} must be a number", name=k)) from e
     if action == "redirect":
         target = str(params.get("target") or "").strip()
         sp = urlsplit(target)
@@ -222,6 +234,8 @@ class Rules:
         self.outages: dict[str, float] = {}  # host -> end of the simulated outage (unix time)
         self.ws_flows: set[http.HTTPFlow] = set()  # open WebSockets (cut during an outage)
         self.rules: list[dict] = []
+        # Capture.request, set by the core: lets a rule record a flow before it finishes hanging
+        self.capture_now: Callable[[http.HTTPFlow], Awaitable[None]] | None = None
         self.reload()
 
     def reload(self) -> None:
@@ -262,6 +276,32 @@ class Rules:
         self.store.record_rule_hit(rule["id"], rule["hits"], off)
         if self.broadcast:
             asyncio.get_running_loop().create_task(self.broadcast({"type": "rules", "rules": self.store.list_rules()}))
+
+    async def _cut_upload(self, flow: http.HTTPFlow, rule: dict, p: dict) -> None:
+        """Dead zone during the upload (see partial.py). The browser's request hangs for hang_s and
+        is then cut; the server got only part of the body and a silent connection."""
+        body = flow.request.raw_content or b""
+        value = max(0.0, float(p.get("value", 0) or 0))
+        n = int(len(body) * min(value, 100) / 100) if p.get("mode", "percent") == "percent" else int(value)
+        n = max(0, min(n, len(body)))
+        hang = max(0.0, float(p.get("hang_s", 15) or 0))
+        outage = max(0.0, float(p.get("outage_s", 0) or 0))
+        extra = tr(", outage {s:.0f} s incl. WebSockets", s=outage) if outage else ""
+        self._fire(flow, rule, tr("upload cut after {n} of {total} B, both sides hang {s:.0f} s{extra}",
+                                  n=n, total=len(body), s=hang, extra=extra))
+        if outage:
+            self._start_outage(flow.request.pretty_host, outage)
+        # show the request in the list right away, not only after the hang
+        if self.capture_now:
+            await self.capture_now(flow)
+        server = asyncio.get_running_loop().create_task(send_partial(
+            flow.request.copy(), n, hang,
+            upstream=str(self.config["upstream_proxy"] or ""), upstream_auth=str(self.config["upstream_auth"] or ""),
+            insecure=bool(self.config["upstream_insecure"])))
+        await asyncio.sleep(hang)
+        report = await server
+        flow.metadata.setdefault("postscope_rules", []).append(tr("server: {report}", report=report))
+        flow.kill()
 
     # ---------- simulated outage (drop_response with outage_s) ----------
     def _start_outage(self, host: str, seconds: float) -> None:
@@ -334,6 +374,9 @@ class Rules:
                     self._fire(flow, rule, tr("{n}× in the body", n=n))
         elif a == "redirect":
             self._fire(flow, rule, "→ " + _redirect(flow, p.get("target", ""), bool(p.get("keep_host"))))
+        elif a == "cut_upload":
+            await self._cut_upload(flow, rule, p)
+            return True
         elif a == "fail":
             if random.uniform(0, 100) < float(p.get("percent", 0)):
                 if p.get("mode") == "status":

@@ -1,0 +1,37 @@
+{
+  "postscope_scenario": 1,
+  "name": "P4 funkloch-im-upload",
+  "note": "P4: dead zone starting during the upload, after the click but before the body is completely sent. The server gets the headers (with the full Content-Length) and half of the body, then the connection goes silent for 15 s (like P1) and is cut; app and server both hang meanwhile. Does the server know whether it has the request? The note on the captured request says what the server did: answered (e.g. 408/400 after its body timeout), closed, or kept waiting.\nVariants in the Rules dialog: \"first bytes\" = 0 for headers only, 90 % for almost complete.\n\nImport: ⇅ Scenario → Import, tick Rules (\"Replace all current rules\") and, on Linux, the packet simulation profile. Adjust the pattern */create/sale* in the Rules dialog if the endpoint differs. Watch for: a second POST to create/sale (repeat highlight) and what the app shows.",
+  "created": "2026-12-01T00:00:00",
+  "app_version": "0.1.0",
+  "rules": [
+    {
+      "name": "P4 create/sale: dead zone during upload (50 %, 15 s)",
+      "enabled": true,
+      "methods": [
+        "POST"
+      ],
+      "pattern": "*/create/sale*",
+      "phase": "request",
+      "action": "cut_upload",
+      "params": {
+        "mode": "percent",
+        "value": 50,
+        "hang_s": 15,
+        "outage_s": 15
+      },
+      "max_hits": 1
+    }
+  ],
+  "settings": {
+    "capture": {
+      "methods": [
+        "POST"
+      ]
+    },
+    "repeat": {
+      "highlight": true,
+      "ignore_timestamps": true
+    }
+  }
+}

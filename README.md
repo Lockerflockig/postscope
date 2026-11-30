@@ -25,10 +25,10 @@ The UI is in English; German can be switched on under Settings → Display → L
 - GraphQL requests are grouped per operation (`POST host/graphql · mutation CreateOrder`)
 
 **Manipulation and simulation**
-- **Rules**: hold (intercept and edit), block, own response, delay, bandwidth limit, failure rate, drop the response (the server still processes the request), truncate, set/remove headers, find & replace (body or URL, text or regex), redirect to another host (e.g. production → staging); with "trigger only N times" and per-host outage windows
+- **Rules**: hold (intercept and edit), block, own response, delay, bandwidth limit, failure rate, drop the response (the server still processes the request), truncate, set/remove headers, find & replace (body or URL, text or regex), redirect to another host (e.g. production → staging), cut the upload halfway (the server gets only part of the body, like a dead zone during sending); with "trigger only N times" and per-host outage windows
 - **Browser throttling** (Chromium via DevTools): Fast 3G, Slow 3G, offline, custom
 - **Packet simulation** (Linux, `tc netem`, needs root once via a password prompt): latency, jitter, loss (also in bursts), duplicates, reordering, bandwidth and random outages, applied only to the test browser
-- **Scenarios** (⇅ Scenario): export/import rules, portable settings, the packet-simulation profile, the throttling preset and test scripts as one `.postscope.json` file. Example: [`examples/double-order.postscope.json`](examples/double-order.postscope.json) (order POST processed, response lost, reconnect after an outage)
+- **Scenarios** (⇅ Scenario): export/import rules, portable settings, the packet-simulation profile, the throttling preset and test scripts as one `.postscope.json` file. Examples: [`examples/double-order.postscope.json`](examples/double-order.postscope.json) (order POST processed, response lost, reconnect after an outage) and [`examples/funkloch/`](examples/funkloch/) (dead-zone scenarios P1–P7 around a sale request)
 
 **Test automation** (for testing your own applications only, with permission)
 - Record and replay browser actions via DevTools; export as Selenium (Python), TOML or JSON

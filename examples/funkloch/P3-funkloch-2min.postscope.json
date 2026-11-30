@@ -1,0 +1,37 @@
+{
+  "postscope_scenario": 1,
+  "name": "P3 funkloch-2min",
+  "note": "P3: like P1, dead zone of 2 minutes (a long outage).\n\nImport: ⇅ Scenario → Import, tick Rules (\"Replace all current rules\") and, on Linux, the packet simulation profile. Adjust the pattern */create/sale* in the Rules dialog if the endpoint differs. Watch for: a second POST to create/sale (repeat highlight) and what the app shows.",
+  "created": "2026-12-01T00:00:00",
+  "app_version": "0.1.0",
+  "rules": [
+    {
+      "name": "P3 create/sale: dead zone 2 min",
+      "enabled": true,
+      "methods": [
+        "POST"
+      ],
+      "pattern": "*/create/sale*",
+      "phase": "response",
+      "action": "drop_response",
+      "params": {
+        "percent": 100,
+        "mode": "hang",
+        "hang_s": 120,
+        "outage_s": 120
+      },
+      "max_hits": 1
+    }
+  ],
+  "settings": {
+    "capture": {
+      "methods": [
+        "POST"
+      ]
+    },
+    "repeat": {
+      "highlight": true,
+      "ignore_timestamps": true
+    }
+  }
+}

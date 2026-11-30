@@ -1,0 +1,33 @@
+{
+  "postscope_scenario": 1,
+  "name": "P6 wackeliges-wlan",
+  "note": "P6: shaky Wi-Fi / mobile network all the time: on and off in bursts, 2-3 s good, 2-3 s gone (about 40-60 % of the time without connection). Packet level only (Linux, Packet sim), no rules: importing with \"Replace all\" removes the current rules.\n\nImport: ⇅ Scenario → Import, tick Rules (\"Replace all current rules\") and, on Linux, the packet simulation profile. Adjust the pattern */create/sale* in the Rules dialog if the endpoint differs. Watch for: a second POST to create/sale (repeat highlight) and what the app shows.",
+  "created": "2026-12-01T00:00:00",
+  "app_version": "0.1.0",
+  "rules": [],
+  "settings": {
+    "capture": {
+      "methods": [
+        "POST"
+      ]
+    },
+    "repeat": {
+      "highlight": true,
+      "ignore_timestamps": true
+    }
+  },
+  "netsim": {
+    "latency_ms": 80,
+    "jitter_ms": 40,
+    "loss_pct": 0,
+    "burst": false,
+    "burst_len": 3,
+    "dup_pct": 0,
+    "reorder_pct": 0,
+    "rate_kbit": 0,
+    "outage_every_min_s": 2,
+    "outage_every_max_s": 3,
+    "outage_min_s": 2,
+    "outage_max_s": 3
+  }
+}

@@ -136,7 +136,7 @@ export interface HistoryEntry {
 
 export type RuleAction =
   | "intercept" | "block" | "respond" | "delay" | "bandwidth" | "fail" | "drop_response" | "truncate"
-  | "headers" | "replace" | "redirect";
+  | "headers" | "replace" | "redirect" | "cut_upload";
 export type RulePhase = "request" | "response";
 
 export interface Rule {

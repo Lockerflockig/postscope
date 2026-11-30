@@ -1,0 +1,37 @@
+{
+  "postscope_scenario": 1,
+  "name": "P1 funkloch-15s",
+  "note": "P1: dead zone of 15 s, starting right after create/sale went out. The server has the request, the response doesn't get through. After 15 s the network is back.\n\nImport: ⇅ Scenario → Import, tick Rules (\"Replace all current rules\") and, on Linux, the packet simulation profile. Adjust the pattern */create/sale* in the Rules dialog if the endpoint differs. Watch for: a second POST to create/sale (repeat highlight) and what the app shows.",
+  "created": "2026-12-01T00:00:00",
+  "app_version": "0.1.0",
+  "rules": [
+    {
+      "name": "P1 create/sale: dead zone 15 s",
+      "enabled": true,
+      "methods": [
+        "POST"
+      ],
+      "pattern": "*/create/sale*",
+      "phase": "response",
+      "action": "drop_response",
+      "params": {
+        "percent": 100,
+        "mode": "hang",
+        "hang_s": 15,
+        "outage_s": 15
+      },
+      "max_hits": 1
+    }
+  ],
+  "settings": {
+    "capture": {
+      "methods": [
+        "POST"
+      ]
+    },
+    "repeat": {
+      "highlight": true,
+      "ignore_timestamps": true
+    }
+  }
+}

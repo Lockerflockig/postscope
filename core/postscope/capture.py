@@ -126,6 +126,15 @@ class Capture:
         self.broadcast = broadcast
 
     async def request(self, flow: http.HTTPFlow) -> None:
+        fid = flow.metadata.get("postscope_id")
+        if fid is not None:
+            # recorded early by a rule (cut_upload): only update rules/error now
+            if flow.error is not None:
+                self.store.update_error(fid, flow.error.msg)
+            summary = self._with_rules(flow, fid)
+            if summary:
+                await self.broadcast({"type": "flow", "flow": summary})
+            return
         cap = self.config["capture"]
         if not cap.get("enabled", True):
             return

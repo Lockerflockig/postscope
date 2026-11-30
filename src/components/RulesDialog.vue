@@ -15,6 +15,7 @@ const ACTIONS: { value: RuleAction; label: string; hint: string }[] = [
   { value: "fail", label: "Failure rate", hint: "Some of the requests fail (randomly)." },
   { value: "drop_response", label: "Drop response", hint: "The server gets and processes the request, but its response never reaches the browser (e.g. a POST without OK). Disconnect immediately or hang until a timeout." },
   { value: "truncate", label: "Truncate response", hint: "The response body is cut off (Content-Length matches the shortened length)." },
+  { value: "cut_upload", label: "Cut upload", hint: "Dead zone in the middle of the upload: the server gets the headers (with the full Content-Length) and only part of the body, then the connection goes silent and is cut. The note on the request says what the server did meanwhile." },
   { value: "headers", label: "Headers", hint: "Set, replace or remove headers of the request or the response." },
   { value: "replace", label: "Find & replace", hint: "Replace text (or a regular expression) in the request or response body, or in the request URL." },
   { value: "redirect", label: "Redirect host", hint: "Send the request to another server (e.g. production → staging). Path and query stay; later rules still match the original URL." },
@@ -31,6 +32,7 @@ const DEFAULTS: Record<RuleAction, Rule["params"]> = {
   headers: { lines: "" },
   replace: { find: "", replace: "", regex: false, target: "body" },
   redirect: { target: "", keep_host: false },
+  cut_upload: { mode: "percent", value: 50, hang_s: 15, outage_s: 15 },
 };
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
@@ -120,6 +122,10 @@ function summary(r: Rule): string {
     headers: `${part}: ` + String(p.lines || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean).join(", "),
     replace: `${p.target === "url" ? "URL" : part}: "${p.find}" → "${p.replace}"${p.regex ? " (re)" : ""}`,
     redirect: `→ ${p.target}`,
+    cut_upload:
+      t("upload cut at {v}", { v: p.mode === "percent" ? `${p.value} %` : `${p.value} B` }) +
+      ", " + t("hangs {s} s", { s: p.hang_s }) +
+      (Number(p.outage_s) ? " + " + t("outage {s} s", { s: p.outage_s }) : ""),
   };
   const methods = r.methods.length ? r.methods.join(",") : t("all");
   const hits = r.max_hits
@@ -280,6 +286,25 @@ function summary(r: Rule): string {
           <div class="field"><span>{{ t("Target") }}</span><input v-model.trim="editing.params.target" class="mono" placeholder="https://staging.example.com" /></div>
           <small>{{ t("Scheme, host and port are replaced; an optional path in the target is put in front of the original path.") }}</small>
           <label class="check"><input v-model="editing.params.keep_host" type="checkbox" /> {{ t("Keep the original Host header (for servers with virtual hosts)") }}</label>
+        </template>
+        <template v-else-if="editing.action === 'cut_upload'">
+          <div class="field inline">
+            <span>{{ t("Send to the server") }}</span>
+            <select v-model="editing.params.mode">
+              <option value="percent">{{ t("a percentage of the body") }}</option>
+              <option value="bytes">{{ t("the first bytes of the body") }}</option>
+            </select>
+            <input v-model.number="editing.params.value" type="number" min="0" />
+          </div>
+          <small>{{ t("0 = only the headers. The server always sees the full Content-Length, so it waits for the rest.") }}</small>
+          <div class="field inline">
+            <span>{{ t("Dead zone (s)") }}</span><input v-model.number="editing.params.hang_s" type="number" min="0" />
+          </div>
+          <small>{{ t("For this long neither the app nor the server get anything; then both connections are cut.") }}</small>
+          <div class="field inline">
+            <span>{{ t("Outage at the same time (s)") }}</span><input v-model.number="editing.params.outage_s" type="number" min="0" />
+          </div>
+          <small>{{ t("New connections to the host fail meanwhile, open WebSockets are cut (0 = only this request).") }}</small>
         </template>
         <template v-else-if="editing.action === 'truncate'">
           <div class="field inline">

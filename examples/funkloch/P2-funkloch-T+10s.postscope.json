@@ -1,0 +1,37 @@
+{
+  "postscope_scenario": 1,
+  "name": "P2 funkloch-T+10s",
+  "note": "P2: like P1, dead zone T + 10 s = 40 s (T = app timeout from scenario 2, assumed 30 s). The app gives up while the connection is still hanging. If T is different: Rules dialog → change \"held back\" and \"outage\" to T + 10.\n\nImport: ⇅ Scenario → Import, tick Rules (\"Replace all current rules\") and, on Linux, the packet simulation profile. Adjust the pattern */create/sale* in the Rules dialog if the endpoint differs. Watch for: a second POST to create/sale (repeat highlight) and what the app shows.",
+  "created": "2026-12-01T00:00:00",
+  "app_version": "0.1.0",
+  "rules": [
+    {
+      "name": "P2 create/sale: dead zone T+10 = 40 s",
+      "enabled": true,
+      "methods": [
+        "POST"
+      ],
+      "pattern": "*/create/sale*",
+      "phase": "response",
+      "action": "drop_response",
+      "params": {
+        "percent": 100,
+        "mode": "hang",
+        "hang_s": 40,
+        "outage_s": 40
+      },
+      "max_hits": 1
+    }
+  ],
+  "settings": {
+    "capture": {
+      "methods": [
+        "POST"
+      ]
+    },
+    "repeat": {
+      "highlight": true,
+      "ignore_timestamps": true
+    }
+  }
+}
