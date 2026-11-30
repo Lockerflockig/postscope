@@ -342,13 +342,15 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
     def intercepts() -> dict:
         return {"intercepts": core.interceptor.list()}
 
+    # async on purpose: sync routes run in a worker thread, and asyncio.Event.set() (used to
+    # release held flows) must be called from the event loop thread
     @app.post("/api/intercepts/release-all")
-    def release_all() -> dict:
+    async def release_all() -> dict:
         core.interceptor.release_all()
         return {"ok": True}
 
     @app.post("/api/intercepts/{pid}")
-    def decide(pid: int, payload: dict = Body(...)) -> dict:
+    async def decide(pid: int, payload: dict = Body(...)) -> dict:
         decision = payload.get("decision")
         if decision not in ("resume", "drop"):
             raise HTTPException(400, tr("decision must be resume or drop"))
