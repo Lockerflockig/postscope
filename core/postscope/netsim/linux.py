@@ -10,7 +10,13 @@ Selecting the core's packets (first method that works on this kernel wins):
     2. "ports":    tc flower filters on the core's local TCP ports
 For the cgroup methods the core is moved into its own cgroup v2 group (postscope-netem).
 Latency/jitter are split over both directions (profile values are round-trip).
-cleanup() removes everything; it also runs at start (leftovers after a crash).
+
+Existing qdiscs: only the kernel's default root qdiscs (pfifo_fast, fq_codel, mq, noqueue, ...)
+are replaced; they come back by themselves when ours is deleted. Any other root or ingress
+qdisc (cake/htb shaping, clsact from Docker/Cilium/VPN tools, ...) belongs to someone else:
+setup refuses to start instead of deleting it. cleanup() only removes qdiscs that are
+recognisably ours (prio 1: with netem 40: under 1:4; ingress with a redirect to the ifb device);
+it also runs at start (leftovers after a crash).
 """
 from __future__ import annotations
 
@@ -30,13 +36,19 @@ IPT_COMMENT = "postscope-netem"
 PRIOMAP = "1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1".split()
 SEARCH_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 PORT_PRIO_V4, PORT_PRIO_V6 = "10", "11"
+# root qdiscs the kernel sets up by itself; anything else was configured by someone
+DEFAULT_KINDS = {"pfifo_fast", "fq_codel", "mq", "noqueue", "fq", "pfifo", "bfifo"}
 
 Runner = Callable[[list[str], "str | None", bool], "subprocess.CompletedProcess[str]"]
 
 
 def default_runner(cmd: list[str], stdin: str | None = None, check: bool = True) -> subprocess.CompletedProcess[str]:
     env = {**os.environ, "PATH": SEARCH_PATH, "LC_ALL": "C"}
-    r = subprocess.run(cmd, input=stdin, text=True, capture_output=True, env=env)
+    try:
+        r = subprocess.run(cmd, input=stdin, text=True, capture_output=True, env=env)
+    except FileNotFoundError:
+        # tool not installed (e.g. no modprobe/nft): a normal failure, the fallbacks decide
+        r = subprocess.CompletedProcess(cmd, 127, "", f"{cmd[0]}: not found")
     if check and r.returncode != 0:
         raise RuntimeError(f"{' '.join(cmd)}: {(r.stderr or r.stdout).strip()}")
     return r
@@ -83,6 +95,19 @@ NFT_SCRIPT = f"""table inet {NFT_TABLE} {{
   }}
 }}
 """
+
+
+def parse_qdiscs(text: str) -> list[dict]:
+    """`tc qdisc show dev X` (text, works with every iproute2 version) ->
+    [{kind, handle, parent}] with parent "root" for the root qdisc."""
+    out = []
+    for line in text.splitlines():
+        f = line.split()
+        if len(f) < 4 or f[0] != "qdisc":
+            continue
+        parent = "root" if f[3] == "root" else (f[4] if f[3] == "parent" and len(f) > 4 else "")
+        out.append({"kind": f[1], "handle": f[2], "parent": parent})
+    return out
 
 
 def _is_loopback_hex(addr_hex: str) -> bool:
@@ -164,12 +189,63 @@ class LinuxNetem:
     def _ok(self, cmd: list[str], stdin: str | None = None) -> bool:
         return self.run(cmd, stdin, False).returncode == 0
 
+    # ---------- existing qdiscs: ours, kernel default, or someone else's ----------
+    def _qdiscs(self, dev: str) -> list[dict]:
+        return parse_qdiscs(self.run(["tc", "qdisc", "show", "dev", dev], None, False).stdout or "")
+
+    def _default_kinds(self) -> set[str]:
+        kinds = set(DEFAULT_KINDS)
+        try:
+            kinds.add(Path("/proc/sys/net/core/default_qdisc").read_text().strip())
+        except OSError:
+            pass
+        return kinds
+
+    @staticmethod
+    def _root_is_ours(qd: list[dict]) -> bool:
+        root = next((q for q in qd if q["parent"] == "root"), None)
+        return bool(root and root["kind"] == "prio" and root["handle"] == "1:"
+                    and any(q["kind"] == "netem" and q["handle"] == "40:" and q["parent"] == "1:4" for q in qd))
+
+    def _ingress_is_ours(self, dev: str) -> bool:
+        r = self.run(["tc", "filter", "show", "dev", dev, "parent", "ffff:"], None, False)
+        return IFB in (r.stdout or "")
+
+    def foreign_qdiscs(self, devs: list[str]) -> list[str]:
+        """Qdiscs we must not replace, as readable "dev: kind handle" entries."""
+        defaults = self._default_kinds()
+        found = []
+        for dev in devs:
+            qd = self._qdiscs(dev)
+            if self._root_is_ours(qd):
+                continue  # leftover of ours: cleanup removes it
+            root = next((q for q in qd if q["parent"] == "root"), None)
+            if root and root["kind"] not in defaults:
+                found.append(f"{dev}: {root['kind']} {root['handle']} (root)")
+            else:
+                # children of a default root (e.g. mq with cake per queue) count too
+                for q in qd:
+                    if q["parent"] not in ("root", "") and q["kind"] not in defaults and q["kind"] not in ("ingress", "clsact"):
+                        found.append(f"{dev}: {q['kind']} {q['handle']} (under {q['parent']})")
+                        break
+            ing = next((q for q in qd if q["kind"] in ("ingress", "clsact")), None)
+            if ing and not self._ingress_is_ours(dev):
+                found.append(f"{dev}: {ing['kind']} {ing['handle']}")
+        return found
+
     # ---------- setup / teardown ----------
     def setup(self, profile: dict) -> None:
         self.cleanup(quiet=True)
         self.ifaces = self.default_interfaces()
         if not self.ifaces:
             raise RuntimeError("No network interface with a default route found")
+        foreign = self.foreign_qdiscs(self.ifaces)
+        if foreign:
+            self.ifaces = []
+            raise RuntimeError(
+                "Existing traffic control setup found, not touched: " + "; ".join(foreign)
+                + ". PostScope only replaces the kernel's default qdiscs. Remove that setup first "
+                  "(e.g. tc qdisc del dev <dev> root) or run the simulation on another machine.")
         for mod in ("ifb", "sch_netem", "sch_prio", "cls_fw", "cls_matchall", "cls_flower", "act_mirred",
                     "act_connmark", "nft_socket", "xt_cgroup", "xt_mark"):
             self.run(["modprobe", "-q", mod], None, False)
@@ -181,6 +257,9 @@ class LinuxNetem:
             for dev in [*self.ifaces, IFB]:
                 self.run(["tc", "qdisc", "add", "dev", dev, "root", "handle", "1:", "prio", "bands", "4", "priomap", *PRIOMAP], None, True)
                 self.run(["tc", "qdisc", "add", "dev", dev, "parent", "1:4", "handle", "40:", "netem", *netem_args(profile)], None, True)
+                # other traffic keeps fair queuing / AQM like with the default qdisc (optional)
+                for band in ("1", "2", "3"):
+                    self.run(["tc", "qdisc", "add", "dev", dev, "parent", f"1:{band}", "handle", f"{band}0:", "fq_codel"], None, False)
             if self.egress != "ports":
                 for dev in self.ifaces:
                     self.run(["tc", "filter", "add", "dev", dev, "parent", "1:", "protocol", "all", "prio", "1",
@@ -287,10 +366,14 @@ class LinuxNetem:
             if r.returncode != 0 and not quiet:
                 errors.append(f"{' '.join(cmd)}: {(r.stderr or '').strip()}")
 
+        # only our own qdiscs; a foreign setup (or one added meanwhile) stays untouched
         for dev in self.ifaces or self.default_interfaces():
-            run(["tc", "qdisc", "del", "dev", dev, "root"])
-            run(["tc", "qdisc", "del", "dev", dev, "ingress"])
-        run(["ip", "link", "del", IFB])
+            if self._root_is_ours(self._qdiscs(dev)):
+                run(["tc", "qdisc", "del", "dev", dev, "root"])
+            if self._ingress_is_ours(dev):
+                run(["tc", "qdisc", "del", "dev", dev, "ingress"])
+        if self._ok(["ip", "link", "show", IFB]):
+            run(["ip", "link", "del", IFB])
         if self.egress in ("", "nft-cgroup"):
             run(["nft", "delete", "table", "inet", NFT_TABLE])
         if self.egress in ("", "xt-cgroup"):

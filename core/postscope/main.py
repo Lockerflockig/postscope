@@ -19,6 +19,7 @@ from .config import APP_NAME, VERSION, Config, default_data_dir
 from .i18n import set_language
 from .netsim import NetSim
 from .intercept import Interceptor
+from .lan import LanGuard
 from .rules import Rules
 from .store import Store
 from .throttle import Throttle
@@ -46,24 +47,41 @@ class Core:
         self.proxy_running = False
         self.proxy_error: str | None = None
 
+    def proxy_mode(self, port: int | None = None) -> str:
+        """mitmproxy mode spec: regular, or upstream (corporate proxy) when configured."""
+        port = port or self.config["proxy_port"]
+        upstream = str(self.config["upstream_proxy"] or "").strip()
+        listen = f"0.0.0.0:{port}" if self.config["lan_access"] else str(port)
+        return f"upstream:{upstream}@{listen}" if upstream else f"regular@{listen}"
+
     def set_proxy_port(self, port: int) -> None:
         if self.master:
             # Changing "mode" makes mitmproxy rebind its listeners at runtime
-            self.master.options.update(mode=[f"regular@{port}"])
+            self.master.options.update(mode=[self.proxy_mode(port)])
 
     def apply_runtime_options(self) -> None:
         if self.master:
-            self.master.options.update(ssl_insecure=bool(self.config["upstream_insecure"]))
+            opts = {"ssl_insecure": bool(self.config["upstream_insecure"])}
+            mode = [self.proxy_mode()]
+            if list(self.master.options.mode) != mode:
+                opts["mode"] = mode
+            if "upstream_auth" in self.master.options:
+                opts["upstream_auth"] = str(self.config["upstream_auth"] or "") or None
+            self.master.options.update(**opts)
 
     async def run(self, ui_dir: Path | None, watch_stdin: bool) -> None:
         opts = Options(
             listen_host="127.0.0.1",
-            mode=[f"regular@{self.config['proxy_port']}"],
+            mode=[self.proxy_mode()],
             confdir=str(self.confdir),
             ssl_insecure=bool(self.config["upstream_insecure"]),
         )
         self.master = DumpMaster(opts, with_termlog=False, with_dumper=False)
-        # Rules first: captured flows show the manipulated result and which rules fired
+        if self.config["upstream_auth"] and "upstream_auth" in self.master.options:
+            self.master.options.update(upstream_auth=self.config["upstream_auth"])
+        # LAN guard first (drops foreign clients), then rules: captured flows show the
+        # manipulated result and which rules fired
+        self.master.addons.add(LanGuard(self.config))
         self.master.addons.add(self.rules)
         self.master.addons.add(Capture(self.config, self.store, self.hub.broadcast))
 

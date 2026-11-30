@@ -49,6 +49,28 @@ DE: dict[str, str] = {
     "certificate and confirm 'Trust this CA to identify websites'. This is needed only once per test profile.":
         "Zertifikat konnte nicht automatisch installiert werden. Auf der geöffneten Seite mitm.it das "
         "Firefox-Zertifikat herunterladen und 'Websites identifizieren' bestätigen. Das ist pro Testprofil nur einmal nötig.",
+    "PostScope: devices in the network can't reach this PC's local services through the proxy.":
+        "PostScope: Geräte im Netzwerk können über den Proxy keine lokalen Dienste dieses PCs erreichen.",
+    "Upstream proxy must look like http://proxy.example.com:3128": "Upstream-Proxy muss wie http://proxy.example.com:3128 aussehen",
+    "Proxy credentials must be user:password": "Proxy-Zugangsdaten müssen benutzer:passwort sein",
+    "Find text is empty": "Suchtext ist leer",
+    "Redirect target must be a URL like https://staging.example.com": "Umleitungsziel muss eine URL wie https://staging.example.com sein",
+    "{n}× in the URL": "{n}× in der URL",
+    "{n}× in the body": "{n}× im Body",
+    "result is not a valid URL, unchanged": "Ergebnis ist keine gültige URL, unverändert",
+    "Phases": "Phasen",
+    "connect": "Verbindungsaufbau",
+    "waiting": "Warten",
+    "upload": "Upload",
+    "download": "Download",
+    "connection reused": "Verbindung wiederverwendet",
+    "Invalid regular expression: {err}": "Ungültiger regulärer Ausdruck: {err}",
+    "↻ resend of #{id}": "↻ erneut gesendet von #{id}",
+    "WebSocket messages can't be resent": "WebSocket-Nachrichten können nicht erneut gesendet werden",
+    "URL must start with http:// or https://": "Die URL muss mit http:// oder https:// beginnen",
+    "Invalid URL: {err}": "Ungültige URL: {err}",
+    "The request body was stored truncated, it can't be resent unchanged":
+        "Der Request-Body wurde gekürzt gespeichert und kann nicht unverändert erneut gesendet werden",
     "Not a PostScope scenario file": "Keine PostScope-Szenario-Datei",
     "not an object": "kein Objekt",
     "Rule {n} skipped: {err}": "Regel {n} übersprungen: {err}",

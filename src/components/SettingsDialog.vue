@@ -10,6 +10,15 @@ const s = reactive<Settings>(JSON.parse(JSON.stringify(state.settings)));
 const include = ref(s.capture.include.join("\n"));
 const exclude = ref(s.capture.exclude.join("\n"));
 const maskList = ref(s.ui.mask_list.join(", "));
+// ---------- devices in the local network ----------
+const lan = ref<{ addresses: string[] }>({ addresses: [] });
+async function loadLan() {
+  if (!s.lan_access) return;
+  const r = await run(() => api.get<{ addresses: string[] }>("/api/lan"));
+  if (r) lan.value = r;
+}
+loadLan();
+
 // ---------- date/time display ----------
 const zones = zoneNames();
 const zoneOk = computed(() => isValidZone(s.ui.time_zone || "local"));
@@ -86,6 +95,8 @@ async function save() {
           <label class="check"><input v-model="s.capture.ws_skip_ping" type="checkbox" /> {{ t("Skip ping/pong/heartbeat messages") }}</label>
           <small>{{ t("For WebSockets, include/exclude apply (to the socket URL), the methods don't.") }}</small>
         </template>
+        <label class="check"><input v-model="s.capture.graphql" type="checkbox" />
+          {{ t("GraphQL: group requests per operation (e.g. \"mutation CreateOrder\"), applies to new requests") }}</label>
         <div class="field inline">
           <span>{{ t("Max. body size (MB)") }}</span>
           <input type="number" min="1" :value="s.capture.max_body_bytes / 1048576"
@@ -153,6 +164,29 @@ async function save() {
           <span>{{ t("API port") }}</span>
           <input v-model.number="s.api_port" type="number" min="1" max="65535" />
           <small>{{ t("Restart required") }}</small>
+        </div>
+        <label class="check"><input v-model="s.lan_access" type="checkbox" @change="loadLan" />
+          {{ t("Allow devices in the local network (phones, tablets, other PCs)") }}</label>
+        <div v-if="s.lan_access" class="lan-box">
+          <div>{{ t("On the device, set the Wi-Fi proxy to:") }}
+            <b v-for="a in lan.addresses" :key="a" class="mono lan-addr">{{ a }}:{{ s.proxy_port }}</b>
+            <span v-if="!lan.addresses.length" class="dim">{{ t("no private network address found") }}</span>
+          </div>
+          <ol>
+            <li>{{ t("Open http://mitm.it in the device's browser and install the certificate for its system.") }}</li>
+            <li>{{ t("iOS: then enable it under Settings → General → About → Certificate Trust Settings.") }}</li>
+            <li>{{ t("Android: browsers accept it; apps only if they trust user certificates (debug builds / network security config).") }}</li>
+          </ol>
+          <small class="dim">{{ t("Only private networks may connect, and devices can't reach this PC's local services through the proxy. Windows may ask once whether to allow network access. Turn it off when you're done.") }}</small>
+        </div>
+        <div class="field">
+          <span>{{ t("Upstream proxy (corporate proxy), empty = direct") }}</span>
+          <input v-model.trim="s.upstream_proxy" class="mono" placeholder="http://proxy.example.com:3128" />
+        </div>
+        <div v-if="s.upstream_proxy" class="field">
+          <span>{{ t("Proxy credentials (optional, user:password)") }}</span>
+          <input v-model="s.upstream_auth" type="password" autocomplete="off" class="mono" />
+          <small>{{ t("Stored in config.json in the data folder. All requests, including resends, go through this proxy.") }}</small>
         </div>
         <label class="check"><input v-model="s.upstream_insecure" type="checkbox" />
           {{ t("Accept invalid/self-signed certificates of target servers (local test servers)") }}</label>

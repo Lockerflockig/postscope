@@ -1,6 +1,6 @@
-import { computed, reactive } from "vue";
+import { computed, reactive, watch } from "vue";
 import { api, connectWs } from "./api";
-import { i18n, setLang } from "./i18n";
+import { i18n, setLang, t } from "./i18n";
 import { isInterceptPopout, popoutAlive } from "./util/popout";
 import { timeOpts } from "./util/format";
 import type { AutomationStatus, FlowSummary, Intercept, NetSimStatus, Rule, Session, Settings, Status, TestScript, ThrottleStatus } from "./types";
@@ -26,6 +26,9 @@ export const state = reactive({
   showShortcuts: false,
   endpointFilter: null as string | null,
   search: "",
+  fullText: false, // search also request/response bodies and headers (in the core)
+  ftHits: new Map<number, string[]>(), // flow id -> fields where the full-text search matched
+  ftError: "",
   follow: true,
   flowVersion: {} as Record<number, number>, // bumps when a flow updates -> detail refetch
   lightbox: null as string | null,
@@ -39,6 +42,7 @@ export const state = reactive({
   showAutomation: false,
   showNetSim: false,
   showScenario: false,
+  resendId: null as number | null, // flow shown in the "Edit and resend" dialog
   netsim: { available: false, missing: [], running: false, starting: false, profile: null, draft: null, interfaces: [], mode: "",
     outage_left_s: 0, error: null, presets: {} } as NetSimStatus,
   automation: { mode: "idle", script_id: null, progress: null, error: null } as AutomationStatus,
@@ -135,6 +139,7 @@ export async function viewSession(id: number): Promise<void> {
 
 function upsertFlow(f: FlowSummary): void {
   if (f.session_id !== state.viewSessionId) return;
+  if (state.fullText && state.search.trim()) scheduleFullText(1000);
   const i = state.flows.findIndex((x) => x.id === f.id);
   if (i >= 0) state.flows[i] = f;
   else state.flows.push(f);
@@ -217,13 +222,43 @@ function patternMatcher(q: string): ((f: FlowSummary) => boolean) | null {
   };
 }
 
+// ---------- full-text search in the core (bodies + headers), debounced ----------
+let ftTimer: ReturnType<typeof setTimeout> | null = null;
+let ftSeq = 0;
+export function scheduleFullText(ms = 300): void {
+  if (ftTimer) clearTimeout(ftTimer);
+  ftTimer = setTimeout(runFullText, ms);
+}
+async function runFullText(): Promise<void> {
+  const q = state.search.trim();
+  const seq = ++ftSeq;
+  if (!state.fullText || !q) {
+    state.ftHits = new Map();
+    state.ftError = "";
+    return;
+  }
+  try {
+    const r = await api.get<{ hits: Record<string, string[]> }>(
+      `/api/flows/search?session_id=${state.viewSessionId}&q=${encodeURIComponent(q)}`,
+    );
+    if (seq !== ftSeq) return; // a newer search is on its way
+    state.ftHits = new Map(Object.entries(r.hits).map(([k, v]) => [Number(k), v]));
+    state.ftError = "";
+  } catch (e) {
+    if (seq === ftSeq) state.ftError = e instanceof Error ? e.message : String(e);
+  }
+}
+watch(() => [state.search, state.fullText, state.viewSessionId], () => scheduleFullText());
+
 export const visibleFlows = computed(() => {
   const raw = state.search.trim();
   const q = raw.toLowerCase();
   const match = raw ? patternMatcher(raw) : null;
+  const ft = state.fullText ? state.ftHits : null;
   return state.flows.filter((f) => {
     if (state.endpointFilter && f.endpoint !== state.endpointFilter) return false;
     if (!q) return true;
+    if (ft?.has(f.id)) return true;
     if (match) return match(f);
     return (
       f.path.toLowerCase().includes(q) ||
@@ -271,4 +306,10 @@ export function moveSelection(delta: number): void {
   const i = list.findIndex((f) => f.id === state.selectedId);
   const j = delta === Infinity ? list.length - 1 : delta === -Infinity ? 0 : i < 0 ? 0 : Math.max(0, Math.min(list.length - 1, i + delta));
   state.selectedId = list[j].id;
+}
+
+/** Resend a captured request unchanged (count copies at the same moment). */
+export async function resendFlow(id: number, count = 1): Promise<void> {
+  const r = await run(() => api.post<{ started: number }>(`/api/flows/${id}/resend`, { count }));
+  if (r) toast(t("Sent {n}× – the requests appear in the list", { n: r.started }));
 }

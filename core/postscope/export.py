@@ -83,6 +83,19 @@ def _comparable(v: dict) -> Any:
     return f"<{v['kind']}>"
 
 
+PHASE_LABELS = (("blocked", "PostScope"), ("connect", "connect"), ("tls", "TLS"), ("upload", "upload"),
+                ("wait", "waiting"), ("download", "download"))
+
+
+def phases_text(p: dict | None) -> str:
+    if not p:
+        return ""
+    parts = [f"{tr(label)} {p[k]:.0f} ms" for k, label in PHASE_LABELS if p.get(k) is not None]
+    if p.get("reused"):
+        parts.insert(0, tr("connection reused"))
+    return " · ".join(parts)
+
+
 def collect(store: Store, flow_ids: list[int], fields: dict, mask: set[str] | None, ui: dict | None = None) -> list[dict]:
     items = []
     for fid in flow_ids:
@@ -107,6 +120,7 @@ def collect(store: Store, flow_ids: list[int], fields: dict, mask: set[str] | No
                 "dt_prev_ms": f["dt_prev_ms"],
                 "req_size": f["req_size"],
                 "resp_size": f["resp_size"],
+                "phases": f.get("timings"),
             }
         if fields.get("rules") and f["rules"]:
             item["rules"] = f["rules"]
@@ -154,6 +168,8 @@ def render_markdown(title: str, comment: str, items: list[dict], meta: dict) -> 
             out.append(f"- {tr('Duration')}: {t['duration_ms']:.0f} ms" if t["duration_ms"] is not None else f"- {tr('Duration')}: –")
             if t["dt_prev_ms"] is not None:
                 out.append(f"- {tr('Δt to previous')}: {t['dt_prev_ms']:.0f} ms")
+            if ph := phases_text(t.get("phases")):
+                out.append(f"- {tr('Phases')}: {ph}")
         if it.get("rules"):
             out.append(f"- {tr('Rules')}: {', '.join(it['rules'])}")
         out.append("")
@@ -224,6 +240,8 @@ def render_html(title: str, comment: str, items: list[dict], meta: dict) -> str:
                 out.append(f"<span>{e(tr('Duration'))} {t['duration_ms']:.0f} ms</span>")
             if t["dt_prev_ms"] is not None:
                 out.append(f"<span>{e(tr('Δt to previous'))} {t['dt_prev_ms']:.0f} ms</span>")
+            if ph := phases_text(t.get("phases")):
+                out.append(f"<span>{e(ph)}</span>")
         if it.get("rules"):
             out.append(f"<span class='warn'>⚑ {e(', '.join(it['rules']))}</span>")
         out.append("</div>")

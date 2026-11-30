@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import time
 from pathlib import Path
@@ -83,7 +84,7 @@ CREATE TABLE IF NOT EXISTS automation_runs (
 
 SUMMARY_COLS = (
     "id, session_id, ts, method, scheme, host, port, path, query, endpoint, "
-    "req_ctype, req_size, status, reason, resp_ctype, resp_size, duration_ms, error, prev_id, kind, rules, comment"
+    "req_ctype, req_size, status, reason, resp_ctype, resp_size, duration_ms, error, prev_id, kind, rules, comment, client"
 )
 
 
@@ -122,6 +123,12 @@ class Store:
         if "original" not in cols:
             # JSON {request?: {...}, response?: {...}}: unedited parts of intercepted+edited flows
             self.db.execute("ALTER TABLE flows ADD COLUMN original TEXT")
+        if "client" not in cols:
+            # IP of the device that sent the request (other devices in LAN mode)
+            self.db.execute("ALTER TABLE flows ADD COLUMN client TEXT")
+        if "timings" not in cols:
+            # JSON phases in ms: connect, tls, upload, wait, download, reused (see capture.timings)
+            self.db.execute("ALTER TABLE flows ADD COLUMN timings TEXT")
 
     # ---------- automation ----------
     @staticmethod
@@ -331,8 +338,8 @@ class Store:
         cur = self.db.execute(
             "INSERT INTO flows(session_id, ts, method, scheme, host, port, path, query, endpoint, "
             "http_version, req_headers, req_ctype, req_body, req_size, req_truncated, prev_id, req_fp, "
-            "kind, ws_conn, resp_headers) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "kind, ws_conn, resp_headers, client) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 sid,
                 data["ts"],
@@ -354,6 +361,7 @@ class Store:
                 data.get("kind", "http"),
                 data.get("ws_conn"),
                 json.dumps(data["resp_headers"]) if data.get("resp_headers") is not None else None,
+                data.get("client"),
             ),
         )
         self.db.commit()
@@ -379,6 +387,11 @@ class Store:
         self.db.commit()
         return self.get_summary(fid)
 
+    def set_timings(self, fid: int, timings: dict | None) -> None:
+        if timings:
+            self.db.execute("UPDATE flows SET timings=? WHERE id=?", (json.dumps(timings), fid))
+            self.db.commit()
+
     def update_error(self, fid: int, error: str) -> dict | None:
         self.db.execute("UPDATE flows SET error=? WHERE id=?", (error, fid))
         self.db.commit()
@@ -387,6 +400,34 @@ class Store:
     def get_summary(self, fid: int) -> dict | None:
         rows = self.list_flows(ids=[fid])
         return rows[0] if rows else None
+
+    # ---------- full-text search (bodies, headers, query) ----------
+    SEARCH_FIELDS = ("req_body", "resp_body", "req_headers", "resp_headers", "query")
+
+    def search_flows(self, session_id: int, q: str, limit: int = 5000) -> dict[int, list[str]]:
+        """Flow id -> fields containing q. Plain text = case-insensitive substring (SQL LIKE),
+        "re:<regex>" = Python regular expression (case-insensitive)."""
+        q = q.strip()
+        if not q:
+            return {}
+        cols = ", ".join(f"CAST({c} AS TEXT) AS {c}" for c in self.SEARCH_FIELDS)
+        if q.startswith("re:"):
+            rx = re.compile(q[3:], re.IGNORECASE)  # re.error -> caller
+            out: dict[int, list[str]] = {}
+            for r in self.db.execute(f"SELECT id, {cols} FROM flows WHERE session_id=? ORDER BY id", (session_id,)):
+                hit = [c for c in self.SEARCH_FIELDS if r[c] and rx.search(r[c])]
+                if hit:
+                    out[r["id"]] = hit
+                    if len(out) >= limit:
+                        break
+            return out
+        # "!" as LIKE escape character (no backslash quoting headaches)
+        like = "%" + q.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+        flags = ", ".join(f"(CAST({c} AS TEXT) LIKE ? ESCAPE '!') AS {c}" for c in self.SEARCH_FIELDS)
+        sql = (f"SELECT * FROM (SELECT id, {flags} FROM flows WHERE session_id=?) "
+               f"WHERE {' OR '.join(self.SEARCH_FIELDS)} ORDER BY id LIMIT ?")
+        args = [like] * len(self.SEARCH_FIELDS) + [session_id, limit]
+        return {r["id"]: [c for c in self.SEARCH_FIELDS if r[c]] for r in self.db.execute(sql, args)}
 
     def list_flows(self, session_id: int | None = None, ids: list[int] | None = None, limit: int = 5000) -> list[dict]:
         cols = ", ".join(f"f.{c.strip()}" for c in SUMMARY_COLS.split(","))
@@ -425,6 +466,7 @@ class Store:
         d["resp_headers"] = json.loads(d["resp_headers"]) if d["resp_headers"] else []
         d["rules"] = json.loads(d["rules"]) if d["rules"] else []
         d["original"] = json.loads(d["original"]) if d["original"] else None
+        d["timings"] = json.loads(d["timings"]) if d.get("timings") else None
         b = self.db.execute("SELECT flow_id FROM baselines WHERE endpoint=?", (d["endpoint"],)).fetchone()
         d["baseline_id"] = b["flow_id"] if b else None
         if d["prev_id"]:

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { t } from "../i18n";
-import { moveSelection, state, visibleFlows } from "../state";
+import { moveSelection, resendFlow, state, visibleFlows } from "../state";
 import { fmtBytes, fmtDateTime, fmtDuration, fmtTime, methodClass, statusClass } from "../util/format";
 import type { FlowSummary } from "../types";
 import { curlForFlow, rawText } from "../util/curl";
@@ -9,7 +9,8 @@ import { copyText, openMenu, type MenuItem } from "../util/menu";
 
 const scroller = ref<HTMLElement | null>(null);
 const highlightRepeats = computed(() => state.settings?.repeat?.highlight ?? true);
-// WebSocket endpoints end with " · <message label>" (e.g. "type:subscribe")
+// WebSocket endpoints end with " · <message label>" (e.g. "type:subscribe"),
+// GraphQL ones with " · <operation>" (e.g. "mutation CreateOrder")
 const wsLabel = (endpoint: string) => {
   const i = endpoint.lastIndexOf(" · ");
   return i >= 0 ? endpoint.slice(i + 3) : "";
@@ -77,6 +78,17 @@ watch(
   },
 );
 
+const FT_LABELS: Record<string, string> = {
+  req_body: "request body", resp_body: "response body", req_headers: "request headers",
+  resp_headers: "response headers", query: "query",
+};
+const ftLabel = (k: string) => t(FT_LABELS[k] ?? k);
+function pathTitle(f: FlowSummary): string {
+  const base = f.host + f.path + (f.query ? "?" + f.query : "");
+  const hit = state.fullText ? state.ftHits.get(f.id) : undefined;
+  return hit ? `${base}\n${t("Found in: {where}", { where: hit.map(ftLabel).join(", ") })}` : base;
+}
+
 // ---------- right-click menu ----------
 function onRowMenu(e: MouseEvent, f: FlowSummary) {
   state.selectedId = f.id;
@@ -87,6 +99,9 @@ function onRowMenu(e: MouseEvent, f: FlowSummary) {
     items.push({ label: t("Copy message"), action: async () => copyText(await rawText(f.id, "request")) });
   } else {
     items.push(
+      { label: "↻ " + t("Resend"), hint: "r", action: () => resendFlow(f.id, 1) },
+      { label: "↻↻ " + t("Send twice at the same moment"), action: () => resendFlow(f.id, 2) },
+      { label: "✎ " + t("Edit and resend …"), hint: "e", action: () => (state.resendId = f.id) },
       { label: t("Copy URL"), action: () => copyText(url) },
       { label: t("Copy as curl"), action: async () => copyText(await curlForFlow(f.id)) },
       { label: t("Copy request body"), action: async () => copyText(await rawText(f.id, "request")) },
@@ -167,18 +182,18 @@ function onKey(e: KeyboardEvent) {
       <div class="vspace" :style="{ height: visibleFlows.length * ROW_H + 'px' }">
       <div class="vrows" :style="{ transform: `translateY(${range.start * ROW_H}px)` }">
       <div v-for="f in shownFlows" :key="f.id" class="row"
-        :class="{ sel: f.id === state.selectedId, repeat: highlightRepeats && f.repeat }"
+        :class="{ sel: f.id === state.selectedId, repeat: highlightRepeats && f.repeat, fthit: state.fullText && state.ftHits.has(f.id) }"
         @click="state.selectedId = f.id" @contextmenu="onRowMenu($event, f)">
         <span class="dim" :title="highlightRepeats && f.repeat ? t('Repeat: same content as #{id}', { id: f.prev_id ?? '' }) : undefined">{{ f.id }}</span>
         <span class="mono" :title="fmtDateTime(f.ts * 1000)">{{ fmtTime(f.ts) }}</span>
         <span class="method" :class="methodClass(f.method)">{{ f.method }}</span>
-        <span class="path" :title="f.host + f.path + (f.query ? '?' + f.query : '')">
-          <template v-if="f.kind === 'ws' && wsLabel(f.endpoint)"><span class="m-WS">{{ wsLabel(f.endpoint) }}</span> <span class="dim">{{ f.path }}</span></template>
+        <span class="path" :title="pathTitle(f)">
+          <template v-if="wsLabel(f.endpoint)"><span :class="f.kind === 'ws' ? 'm-WS' : 'm-GQL'">{{ wsLabel(f.endpoint) }}</span> <span class="dim">{{ f.path }}</span></template>
           <template v-else>{{ f.path }}<span v-if="f.query" class="dim">?{{ f.query }}</span></template>
         </span>
         <span v-if="f.kind === 'ws'" class="dim">ws<span v-if="f.comment" class="comment-mark" :title="f.comment">💬</span></span>
         <span v-else :class="statusClass(f.status, f.error)" :title="f.rules?.length ? t('Rules: {list}', { list: f.rules.join(', ') }) : undefined">
-          {{ f.error ? "ERR" : f.status ?? "…" }}<span v-if="f.rules?.length" class="rule-mark">⚑</span><span v-if="f.is_baseline" class="baseline-mark" :title="t('Baseline')">★</span><span v-if="f.comment" class="comment-mark" :title="f.comment">💬</span>
+          {{ f.error ? "ERR" : f.status ?? "…" }}<span v-if="f.rules?.length" class="rule-mark">⚑</span><span v-if="f.is_baseline" class="baseline-mark" :title="t('Baseline')">★</span><span v-if="f.comment" class="comment-mark" :title="f.comment">💬</span><span v-if="f.client" class="client-mark" :title="f.client">📱</span>
         </span>
         <span class="num">{{ fmtDuration(f.duration_ms) }}</span>
         <span class="num">{{ fmtBytes(f.req_size) }}</span>

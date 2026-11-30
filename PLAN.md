@@ -105,6 +105,17 @@ Debugging- und Analyse-Tool für HTTP-Verkehr eines Test-Browsers: gezielt mitle
 - [x] README auf Englisch und auf aktuellen Stand
 - [x] Beispiel-Szenario `examples/double-order.postscope.json` (Antwort verloren + 3 s Ausfall, Varianten hängen/verspätet, Paket-Sim-Profil)
 
+**Debugging-Werkzeuge (Abgleich mit Fiddler/Charles/Proxyman)** ✅:
+- [x] Erneut senden / bearbeiten und senden (`replay.py`, mitmproxys `ReplayHandler`): läuft durch Regeln + Capture, wird immer mitgeschnitten (⚑ „↻ erneut gesendet von #id“), N-mal gleichzeitig oder mit Abstand (Doppel-Absende-Test), Host-Header/Content-Length werden angepasst; Rechtsklick, Detail-Links, Tasten `r`/`e`
+- [x] Volltextsuche in Bodies, Headern und Query (Knopf „Bodies“ neben der Suche; Kern `GET /api/flows/search`, SQL LIKE bzw. `re:`), Tooltip zeigt Fundstelle
+- [x] Timing pro Request (Spalte `timings`): PostScope-Wartezeit, Verbindungsaufbau inkl. DNS, TLS, Upload, Warten auf Server, Download; Keep-Alive erkannt („Verbindung wiederverwendet“); Balken im Detail, in HAR-Import/-Export und Berichten
+- [x] Rewrite-Regeln: Header setzen/entfernen, Suchen & Ersetzen (Text/Regex, Body oder URL), Host umleiten (z. B. Produktion → Staging, Pfad-Präfix, Host-Header optional behalten; spätere Regeln passen weiter auf die Original-URL)
+- [x] Upstream-Proxy (Firmen-Proxy) mit optionalen Zugangsdaten, live umschaltbar, gilt auch für erneut gesendete Requests
+- [x] Andere Geräte im LAN (Handy, Tablet, PC): nur der Proxy lauscht auf allen Schnittstellen, API bleibt lokal; nur private Netze dürfen verbinden, kein Zugriff auf localhost-Dienste dieses PCs (403); Zertifikat über `http://mitm.it`; Client-IP pro Flow (📱)
+- [x] GraphQL: Endpunkt pro Operation (`POST host/graphql · mutation CreateOrder`), auch Batches, Persisted Queries, GET; Diff/Wiederholung/Δt pro Operation; abschaltbar
+- [x] Paket-Simulation: vorhandene Root-/Ingress-Qdiscs werden nur ersetzt, wenn sie Kernel-Standard sind (pfifo_fast, fq_codel, mq, noqueue, fq, `net.core.default_qdisc`); fremde (cake, htb, clsact, …) → Start wird mit Meldung abgelehnt; Aufräumen löscht nur eigene Qdiscs (auch nach Absturz); Bänder 1–3 bekommen fq_codel; fehlende Tools (z. B. modprobe) führen nicht mehr zum Absturz des Helfers
+- Aufräumen alter Sessions/DB-Größe: bewusst nicht (macht der Nutzer selbst)
+
 **Test-Automation (Aufnehmen + Abspielen)** ✅ (`core/postscope/automation/`, Panel „Automation“):
 - [x] Aufnahme im aktiven Tab des Testbrowsers über CDP (Seitenskript `recorder.js` + Binding): goto, click, type (letzter Wert pro Feld, Passwortfelder als `secret`), select, press (Sondertasten + Kombis), scroll; Navigation nach Klick wird nicht als goto aufgenommen
 - [x] Selektoren mit Fallbacks: id (ohne generierte), data-testid/-test/-qa/-cy, name, aria-label, placeholder, title, XPath über Text, CSS-Pfad

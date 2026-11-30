@@ -142,11 +142,14 @@ const automationLabel = computed(() =>
 
     <input id="ps-search" v-model="state.search" class="search" @keydown.esc="state.search = ''; ($event.target as HTMLInputElement).blur()" :placeholder="t('Search: path, host, status, #ID, */find/*/userdata, re:…')"
       :title="t('Text = contains; with * or ? = glob on host+path/URL/path; re: = regular expression')" />
+    <button class="ft-toggle" :class="{ on: state.fullText, err: !!state.ftError }"
+      :title="state.ftError || t('Also search request/response bodies and headers (text or re:…)')"
+      @click="state.fullText = !state.fullText">{{ t("Bodies") }}<template v-if="state.fullText && state.search.trim()"> · {{ state.ftHits.size }}</template></button>
 
     <div class="group right">
       <span class="pill" :class="state.wsOpen && state.status?.proxy_running ? 'ok' : 'bad'"
         :title="state.status?.proxy_error || ''">
-        Proxy 127.0.0.1:{{ state.settings?.proxy_port }}
+        Proxy 127.0.0.1:{{ state.settings?.proxy_port }}<template v-if="state.settings?.upstream_proxy"> → {{ t("via {proxy}", { proxy: state.settings.upstream_proxy.replace(/^https?:\/\//, "") }) }}</template>
       </span>
       <button :class="state.settings?.capture.enabled ? 'rec' : ''" @click="toggleCapture">
         {{ state.settings?.capture.enabled ? t("● Capturing") : t("❚❚ Paused") }}

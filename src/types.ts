@@ -23,6 +23,7 @@ export interface FlowSummary {
   rules: string[]; // names (+ detail) of the rules that changed this flow
   comment: string | null; // user note, exported in reports
   is_baseline: boolean; // fixed comparison reference of its endpoint
+  client: string | null; // IP of another device (LAN mode); null = this PC
   kind: "http" | "ws"; // ws = one WebSocket message (method "WS↑" client→server, "WS↓" server→client)
 }
 
@@ -40,7 +41,19 @@ export interface BodyView {
   preview_truncated?: boolean;
 }
 
+/** Phases of one request in ms (core: capture.timings) */
+export interface Timings {
+  blocked?: number;
+  connect?: number;
+  tls?: number;
+  upload?: number;
+  wait?: number;
+  download?: number;
+  reused?: boolean;
+}
+
 export interface FlowDetail extends FlowSummary {
+  timings: Timings | null;
   http_version: string;
   req_headers: [string, string][];
   resp_headers: [string, string][];
@@ -70,6 +83,9 @@ export interface Settings {
   proxy_port: number;
   api_port: number;
   upstream_insecure: boolean;
+  upstream_proxy: string; // "http://host:port", empty = direct
+  upstream_auth: string; // "user:password"
+  lan_access: boolean; // proxy reachable from devices in the local network
   capture: {
     enabled: boolean;
     methods: string[];
@@ -79,6 +95,7 @@ export interface Settings {
     websocket: boolean;
     ws_directions: "both" | "client" | "server";
     ws_skip_ping: boolean;
+    graphql: boolean; // group GraphQL requests per operation
     max_body_bytes: number;
   };
   browser: { kind: "chromium" | "firefox"; path: string; profile_dir: string; extra_args: string; start_url: string; cdp_port: number };
@@ -117,7 +134,9 @@ export interface HistoryEntry {
   session_name: string;
 }
 
-export type RuleAction = "intercept" | "block" | "respond" | "delay" | "bandwidth" | "fail" | "drop_response" | "truncate";
+export type RuleAction =
+  | "intercept" | "block" | "respond" | "delay" | "bandwidth" | "fail" | "drop_response" | "truncate"
+  | "headers" | "replace" | "redirect";
 export type RulePhase = "request" | "response";
 
 export interface Rule {
@@ -129,7 +148,9 @@ export interface Rule {
   pattern: string; // same syntax as the capture filter; empty = all URLs
   phase: RulePhase;
   action: RuleAction;
-  params: Record<string, string | number>;
+  // shape depends on the action (see DEFAULT_PARAMS in core/postscope/rules.py)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  params: Record<string, any>;
   max_hits?: number; // switches itself off after this many hits (0 = unlimited)
   hits?: number;
 }

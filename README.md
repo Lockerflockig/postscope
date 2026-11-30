@@ -19,9 +19,13 @@ The UI is in English; German can be switched on under Settings → Display → L
 - Search with text, glob (`*/find/*/userdata`) or `re:` regular expressions
 - Right-click menus: copy value, JSON path, URL, headers, bodies, or the request **as curl**
 - Keyboard shortcuts (press `?` or the ⌨ button for the list); the request list stays fast with tens of thousands of entries
+- **Resend** a request, or edit it first; send it several times at the same moment or with an interval (double-submit tests)
+- Full-text search in bodies and headers (the "Bodies" button next to the search)
+- Timing per request: connect (incl. DNS), TLS, upload, waiting for the server, download; reused keep-alive connections are recognised
+- GraphQL requests are grouped per operation (`POST host/graphql · mutation CreateOrder`)
 
 **Manipulation and simulation**
-- **Rules**: hold (intercept and edit), block, own response, delay, bandwidth limit, failure rate, drop the response (the server still processes the request), truncate; with "trigger only N times" and per-host outage windows
+- **Rules**: hold (intercept and edit), block, own response, delay, bandwidth limit, failure rate, drop the response (the server still processes the request), truncate, set/remove headers, find & replace (body or URL, text or regex), redirect to another host (e.g. production → staging); with "trigger only N times" and per-host outage windows
 - **Browser throttling** (Chromium via DevTools): Fast 3G, Slow 3G, offline, custom
 - **Packet simulation** (Linux, `tc netem`, needs root once via a password prompt): latency, jitter, loss (also in bursts), duplicates, reordering, bandwidth and random outages, applied only to the test browser
 - **Scenarios** (⇅ Scenario): export/import rules, portable settings, the packet-simulation profile, the throttling preset and test scripts as one `.postscope.json` file. Example: [`examples/double-order.postscope.json`](examples/double-order.postscope.json) (order POST processed, response lost, reconnect after an outage)
@@ -83,6 +87,10 @@ Filter syntax (one pattern per line):
 - `*.example.com/api/*`: glob on `host/path` or the full URL
 - `re:^https://api\.foo\.de/v[12]/`: regular expression
 
+**Upstream proxy:** Settings → Network → "Upstream proxy" (e.g. `http://proxy.example.com:3128`, optional `user:password`). Everything, including resends, then goes through it.
+
+**Other devices (phone, tablet, another PC):** Settings → Network → "Allow devices in the local network". Set the device's Wi-Fi proxy to the address shown there, open `http://mitm.it` on the device and install the certificate. Only clients from private networks may connect, devices can't reach this PC's local services through the proxy, and the API/UI stays local. Turn it off when you're done.
+
 **Local test servers with self-signed certificates:** Settings → Network → "Accept invalid/self-signed certificates of upstream servers".
 
 ### Headless mode
@@ -104,7 +112,7 @@ POSTSCOPE_EXTERNAL_CORE=1 npx tauri dev          # Windows: $env:POSTSCOPE_EXTER
 npm run typecheck
 ```
 
-Packet simulation without root (prints the commands only): `POSTSCOPE_NETSIM_DRYRUN=1`.
+Packet simulation without root (prints the commands only): `POSTSCOPE_NETSIM_DRYRUN=1`. It only replaces the kernel's default qdiscs; if an interface has its own traffic-control setup (cake, htb, clsact, …), the simulation refuses to start instead of touching it.
 
 ## Data
 

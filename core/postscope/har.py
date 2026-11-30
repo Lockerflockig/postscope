@@ -53,6 +53,40 @@ def _content(text: str | None, encoding: str | None) -> bytes | None:
 
 
 # ---------- import ----------
+# HAR timing name <-> ours (HAR: -1 = not applicable; "ssl" is included in "connect")
+_HAR_PHASES = {"blocked": "blocked", "connect": "connect", "ssl": "tls", "send": "upload", "wait": "wait", "receive": "download"}
+
+
+def timings_from_har(t: Any) -> dict | None:
+    if not isinstance(t, dict):
+        return None
+    out: dict = {}
+    for har_key, ours in _HAR_PHASES.items():
+        try:
+            v = float(t.get(har_key, -1))
+        except (TypeError, ValueError):
+            continue
+        if v >= 0:
+            out[ours] = round(v, 1)
+    if "connect" in out and "tls" in out:
+        out["connect"] = round(max(0.0, out["connect"] - out["tls"]), 1)
+    if "wait" in out and "connect" not in out and "tls" not in out:
+        out["reused"] = True  # browsers write connect = -1 for an already open connection
+    return out or None
+
+
+def timings_to_har(t: dict | None, duration: float | None) -> dict:
+    if not t:
+        return {"send": 0, "wait": duration or 0, "receive": 0}
+    connect, tls = t.get("connect"), t.get("tls")
+    return {
+        "blocked": t.get("blocked", -1), "dns": -1,
+        "connect": round((connect or 0) + (tls or 0), 1) if connect is not None else -1,
+        "ssl": tls if tls is not None else -1,
+        "send": t.get("upload", 0), "wait": t.get("wait", duration or 0), "receive": t.get("download", 0),
+    }
+
+
 def import_har(store: Store, data: dict, name: str, repeat_opts: dict) -> tuple[int, int]:
     """Create a session with all entries. Returns (session id, number of flows)."""
     try:
@@ -111,6 +145,7 @@ def _import_entry(store: Store, e: dict, repeat_opts: dict) -> int:
         })
     elif e.get("response", {}).get("_error") or status == 0:
         store.update_error(fid, (resp.get("_error") or tr("no response in the HAR file"))[:300])
+    store.set_timings(fid, timings_from_har(e.get("timings")))
     n = 1
     # Chrome: WebSocket frames of this connection
     for m in e.get("_webSocketMessages") or []:
@@ -174,7 +209,7 @@ def export_har(store: Store, flow_ids: list[int], mask: set[str] | None) -> dict
             resp["_error"] = f["error"]
         entry: dict[str, Any] = {
             "startedDateTime": _iso(f["ts"]), "time": f["duration_ms"] or 0, "request": req, "response": resp,
-            "cache": {}, "timings": {"send": 0, "wait": f["duration_ms"] or 0, "receive": 0},
+            "cache": {}, "timings": timings_to_har(f.get("timings"), f["duration_ms"]),
         }
         if f.get("comment"):
             entry["comment"] = f["comment"]

@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, watch } from "vue";
 import { api } from "../api";
 import { t } from "../i18n";
-import { run, state } from "../state";
+import { resendFlow, run, state } from "../state";
 import type { FlowDetail } from "../types";
 import { fmtBytes, fmtDateTime, fmtDuration, methodClass, statusClass } from "../util/format";
 import { toCurl, flowUrl } from "../util/curl";
@@ -11,6 +11,7 @@ import { copyText, openMenu } from "../util/menu";
 import BodyView from "./BodyView.vue";
 import DiffView from "./DiffView.vue";
 import HeadersTable from "./HeadersTable.vue";
+import TimingBar from "./TimingBar.vue";
 
 // tab lives in the global state so keyboard shortcuts (1-4) can switch it
 const tab = computed({ get: () => state.detailTab, set: (v) => (state.detailTab = v) });
@@ -109,6 +110,7 @@ function onUrlMenu(e: MouseEvent) {
         </div>
         <div v-else class="facts">
           <span>#{{ flow.id }}</span>
+          <span v-if="flow.client" class="client-mark" :title="t('Sent by another device in the network')">📱 {{ flow.client }}</span>
           <span :class="statusClass(flow.status, flow.error)">
             {{ flow.error ? t("Error: {msg}", { msg: flow.error }) : flow.status !== null ? `${flow.status} ${flow.reason ?? ""}` : t("waiting …") }}
           </span>
@@ -116,6 +118,8 @@ function onUrlMenu(e: MouseEvent) {
           <span>{{ t("Duration") }} {{ fmtDuration(flow.duration_ms) }}</span>
           <span>↑ {{ fmtBytes(flow.req_size) }} ↓ {{ fmtBytes(flow.resp_size) }}</span>
           <span v-if="flow.rules?.length" class="rule-mark">⚑ {{ flow.rules.join(", ") }}</span>
+          <a class="link" :title="t('Resend this request (r) · Edit and resend: e')" @click="resendFlow(flow.id, 1)">↻ {{ t("Resend") }}</a>
+          <a class="link" @click="state.resendId = flow.id">✎ {{ t("Edit and resend …") }}</a>
           <a v-if="flow.baseline_id === flow.id" class="link baseline-mark" :title="t('Remove the baseline mark')" @click="toggleBaseline">★ {{ t("Baseline") }}</a>
           <a v-else class="link dim" :title="t('Use this request as the fixed comparison reference for its endpoint (Diff tab)')" @click="toggleBaseline">☆ {{ t("Set as baseline") }}</a>
           <span v-if="flow.prev_id">
@@ -124,6 +128,7 @@ function onUrlMenu(e: MouseEvent) {
           </span>
           <span class="dim" :title="flow.endpoint">{{ flow.endpoint }}</span>
         </div>
+        <TimingBar v-if="flow.kind !== 'ws' && flow.timings" :timings="flow.timings" />
         <div class="comment-row">
           <textarea v-if="editingComment || comment" ref="commentEl" v-model="comment" rows="2" class="comment-box"
             :placeholder="t('Comment on this request (included in exports)')" @focus="editingComment = true" @blur="saveComment" />

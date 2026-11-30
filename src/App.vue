@@ -10,13 +10,14 @@ import ExportDialog from "./components/ExportDialog.vue";
 import AutomationPanel from "./components/AutomationPanel.vue";
 import NetSimDialog from "./components/NetSimDialog.vue";
 import ScenarioDialog from "./components/ScenarioDialog.vue";
+import ResendDialog from "./components/ResendDialog.vue";
 import TopBar from "./components/TopBar.vue";
 import EndpointList from "./components/EndpointList.vue";
 import FlowList from "./components/FlowList.vue";
 import FlowDetail from "./components/FlowDetail.vue";
 import SettingsDialog from "./components/SettingsDialog.vue";
 import ContextMenu from "./components/ContextMenu.vue";
-import { moveSelection, run } from "./state";
+import { moveSelection, resendFlow, run } from "./state";
 import { curlForFlow } from "./util/curl";
 import { copyText } from "./util/menu";
 
@@ -100,11 +101,13 @@ const SHORTCUTS: [string, string][] = [
   ["f", "Follow live on/off"],
   ["c", "Copy the selected request as curl"],
   ["u", "Copy the URL of the selected request"],
+  ["r", "Resend the selected request"],
+  ["e", "Edit and resend the selected request"],
   ["Esc", "Close dialog / menu"],
   ["?", "This overview"],
 ];
 const anyDialog = () =>
-  dialog.open || state.showSettings || state.showRules || state.showExport || state.showAutomation || state.showNetSim || state.showScenario || !!state.lightbox;
+  dialog.open || state.showSettings || state.showRules || state.showExport || state.showAutomation || state.showNetSim || state.showScenario || state.resendId !== null || !!state.lightbox;
 
 function onGlobalKey(e: KeyboardEvent) {
   if (isInterceptPopout || !state.ready) return;
@@ -168,6 +171,14 @@ function onGlobalKey(e: KeyboardEvent) {
     case "u":
       if (!flow) return;
       copyText(`${flow.scheme}://${flow.host}${(flow.scheme === "https" && flow.port === 443) || (flow.scheme === "http" && flow.port === 80) ? "" : ":" + flow.port}${flow.path}${flow.query ? "?" + flow.query : ""}`);
+      break;
+    case "r":
+      if (!flow || flow.kind === "ws") return;
+      resendFlow(flow.id, 1);
+      break;
+    case "e":
+      if (!flow || flow.kind === "ws") return;
+      state.resendId = flow.id;
       break;
     case "?":
       state.showShortcuts = !state.showShortcuts;
@@ -237,6 +248,7 @@ onMounted(async () => {
     <AutomationPanel v-if="state.showAutomation" />
     <NetSimDialog v-if="state.showNetSim" />
     <ScenarioDialog v-if="state.showScenario" />
+    <ResendDialog v-if="state.resendId !== null" />
     <InterceptPanel v-if="state.showIntercepts && state.intercepts.length" />
     <div v-if="state.lightbox" class="lightbox" @click="state.lightbox = null">
       <img :src="state.lightbox" />

@@ -349,6 +349,94 @@ export const de: Record<string, string> = {
   "Apply changes": "Änderungen übernehmen",
   "Start (root)": "Starten (Root)",
 
+  // ---------- GraphQL ----------
+  "GraphQL: group requests per operation (e.g. \"mutation CreateOrder\"), applies to new requests":
+    "GraphQL: Requests pro Operation gruppieren (z. B. „mutation CreateOrder“), gilt für neue Requests",
+
+  // ---------- devices in the local network ----------
+  "Allow devices in the local network (phones, tablets, other PCs)": "Geräte im lokalen Netzwerk zulassen (Handys, Tablets, andere PCs)",
+  "On the device, set the Wi-Fi proxy to:": "Auf dem Gerät den WLAN-Proxy setzen auf:",
+  "no private network address found": "keine private Netzwerkadresse gefunden",
+  "Open http://mitm.it in the device's browser and install the certificate for its system.":
+    "Auf dem Gerät http://mitm.it im Browser öffnen und das Zertifikat für sein System installieren.",
+  "iOS: then enable it under Settings → General → About → Certificate Trust Settings.":
+    "iOS: danach unter Einstellungen → Allgemein → Info → Zertifikatsvertrauenseinstellungen aktivieren.",
+  "Android: browsers accept it; apps only if they trust user certificates (debug builds / network security config).":
+    "Android: Browser akzeptieren es; Apps nur, wenn sie Benutzerzertifikaten vertrauen (Debug-Builds / Network Security Config).",
+  "Only private networks may connect, and devices can't reach this PC's local services through the proxy. Windows may ask once whether to allow network access. Turn it off when you're done.":
+    "Nur private Netzwerke dürfen sich verbinden, und Geräte erreichen über den Proxy keine lokalen Dienste dieses PCs. Windows fragt eventuell einmal nach Netzwerkzugriff. Danach wieder ausschalten.",
+  "Sent by another device in the network": "Von einem anderen Gerät im Netzwerk gesendet",
+
+  // ---------- upstream proxy ----------
+  "Upstream proxy (corporate proxy), empty = direct": "Upstream-Proxy (Firmen-Proxy), leer = direkt",
+  "Proxy credentials (optional, user:password)": "Proxy-Zugangsdaten (optional, benutzer:passwort)",
+  "Stored in config.json in the data folder. All requests, including resends, go through this proxy.":
+    "Wird in config.json im Datenordner gespeichert. Alle Requests, auch erneut gesendete, gehen über diesen Proxy.",
+  "via {proxy}": "über {proxy}",
+
+  // ---------- rewrite rules ----------
+  "Set, replace or remove headers of the request or the response.": "Header des Requests oder der Response setzen, ersetzen oder entfernen.",
+  "Find & replace": "Suchen & ersetzen",
+  "Replace text (or a regular expression) in the request or response body, or in the request URL.":
+    "Text (oder regulären Ausdruck) im Request- oder Response-Body oder in der Request-URL ersetzen.",
+  "Redirect host": "Host umleiten",
+  "Send the request to another server (e.g. production → staging). Path and query stay; later rules still match the original URL.":
+    "Request an einen anderen Server schicken (z. B. Produktion → Staging). Pfad und Query bleiben; spätere Regeln passen weiter auf die ursprüngliche URL.",
+  "Change headers of the": "Header ändern für",
+  "One per line: \"Name: value\" sets or replaces, \"-Name\" removes": "Eine pro Zeile: „Name: Wert“ setzt oder ersetzt, „-Name“ entfernt",
+  Where: "Wo",
+  "Request URL": "Request-URL",
+  Find: "Suchen",
+  "Replace with": "Ersetzen durch",
+  "Regular expression (Python syntax, \\1 for groups)": "Regulärer Ausdruck (Python-Syntax, \\1 für Gruppen)",
+  "Bodies are replaced as decoded text (gzip etc. is handled); binary bodies are skipped.":
+    "Bodies werden als dekodierter Text ersetzt (gzip usw. wird berücksichtigt); binäre Bodies werden übersprungen.",
+  Target: "Ziel",
+  "Scheme, host and port are replaced; an optional path in the target is put in front of the original path.":
+    "Schema, Host und Port werden ersetzt; ein optionaler Pfad im Ziel wird vor den ursprünglichen Pfad gesetzt.",
+  "Keep the original Host header (for servers with virtual hosts)": "Ursprünglichen Host-Header behalten (für Server mit virtuellen Hosts)",
+
+  // ---------- timing ----------
+  Connect: "Verbindung",
+  Upload: "Upload",
+  Waiting: "Warten",
+  Download: "Download",
+  "connection reused": "Verbindung wiederverwendet",
+  "The server connection was already open (keep-alive), so no connect/TLS time": "Die Server-Verbindung war schon offen (Keep-Alive), daher keine Verbindungs-/TLS-Zeit",
+  "Time inside PostScope before the server connection was opened (rules, held requests)": "Zeit in PostScope, bevor die Server-Verbindung geöffnet wurde (Regeln, angehaltene Requests)",
+  "TCP connection to the server, including DNS": "TCP-Verbindung zum Server, inklusive DNS",
+  "TLS handshake with the server": "TLS-Handshake mit dem Server",
+  "Reading the request from the browser": "Request vom Browser lesen",
+  "Request sent until the first response byte: server processing + network (rule delays count here too)": "Request gesendet bis zum ersten Antwort-Byte: Serververarbeitung + Netzwerk (Regel-Verzögerungen zählen hier mit)",
+  "Receiving the response body": "Response-Body empfangen",
+
+  // ---------- full-text search ----------
+  Bodies: "Bodies",
+  "Also search request/response bodies and headers (text or re:…)": "Auch in Request-/Response-Bodies und Headern suchen (Text oder re:…)",
+  "Found in: {where}": "Gefunden in: {where}",
+  "request body": "Request-Body",
+  "response body": "Response-Body",
+  "request headers": "Request-Header",
+  "response headers": "Response-Header",
+  query: "Query",
+
+  // ---------- resend ----------
+  Resend: "Erneut senden",
+  "Send twice at the same moment": "Zweimal gleichzeitig senden",
+  "Edit and resend …": "Bearbeiten und senden …",
+  "Edit and resend": "Bearbeiten und senden",
+  "Resend this request (r) · Edit and resend: e": "Diesen Request erneut senden (r) · Bearbeiten und senden: e",
+  "Sent {n}× – the requests appear in the list": "{n}× gesendet – die Requests erscheinen in der Liste",
+  "Headers (one per line, Name: value; Content-Length is set automatically)": "Header (einer pro Zeile, Name: Wert; Content-Length wird automatisch gesetzt)",
+  "Binary body ({size} bytes): sent unchanged": "Binärer Body ({size} Bytes): wird unverändert gesendet",
+  "The body was stored truncated. Complete it before sending.": "Der Body wurde gekürzt gespeichert. Vor dem Senden vervollständigen.",
+  Send: "Senden",
+  "Interval (ms)": "Abstand (ms)",
+  "0 ms = all at the same moment (double-submit test)": "0 ms = alle gleichzeitig (Doppel-Absende-Test)",
+  "Resent requests pass the rules and are always captured (marked ↻).": "Erneut gesendete Requests durchlaufen die Regeln und werden immer mitgeschnitten (markiert mit ↻).",
+  "Resend the selected request": "Gewählten Request erneut senden",
+  "Edit and resend the selected request": "Gewählten Request bearbeiten und senden",
+
   // ---------- date/time ----------
   "Time zone": "Zeitzone",
   "Unknown time zone, local time is used": "Unbekannte Zeitzone, es wird die lokale Zeit verwendet",

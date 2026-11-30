@@ -12,6 +12,9 @@ from .config import Config
 from .fingerprint import fingerprint
 from .ws import classify, is_ping
 from .store import Store
+from .graphql import operation as graphql_operation
+from .i18n import tr
+from .lan import is_local_client
 
 # Path segments that look like IDs get replaced by {id} so that
 # /user/123/orders and /user/456/orders count as the same endpoint.
@@ -79,6 +82,40 @@ def _body(msg: http.Message, limit: int) -> tuple[bytes, int, bool]:
     return raw, size, False
 
 
+def timings(flow: http.HTTPFlow) -> dict | None:
+    """Phases of one request in ms, from mitmproxy's timestamps.
+
+    connect = TCP connect to the server incl. DNS, tls = TLS handshake (both only when this
+    request opened the server connection, otherwise reused=True), upload = reading the request
+    from the browser, wait = request complete / connection ready until the first response byte
+    (server time + network; rule delays and held requests count here), download = response body."""
+    req, sc, resp = flow.request, flow.server_conn, flow.response
+    if not req or not req.timestamp_start:
+        return None
+    ms = lambda a, b: round((b - a) * 1000, 1) if a and b and b >= a else None  # noqa: E731
+    t: dict = {"upload": ms(req.timestamp_start, req.timestamp_end)}
+    new_conn = bool(sc and sc.timestamp_start and sc.timestamp_start >= req.timestamp_start - 0.001)
+    t["reused"] = bool(sc and sc.timestamp_start) and not new_conn
+    ready = req.timestamp_end or req.timestamp_start
+    if new_conn:
+        t["blocked"] = ms(req.timestamp_end or req.timestamp_start, sc.timestamp_start)
+        t["connect"] = ms(sc.timestamp_start, sc.timestamp_tcp_setup)
+        t["tls"] = ms(sc.timestamp_tcp_setup, sc.timestamp_tls_setup)
+        ready = max(ready, sc.timestamp_tls_setup or sc.timestamp_tcp_setup or sc.timestamp_start)
+    if resp is not None and resp.timestamp_start:
+        t["wait"] = ms(ready, resp.timestamp_start)
+        t["download"] = ms(resp.timestamp_start, resp.timestamp_end)
+    return {k: v for k, v in t.items() if v is not None}
+
+
+def _client(flow: http.HTTPFlow) -> str | None:
+    """Sender IP, only when it isn't this PC (other devices in LAN mode)."""
+    peer = flow.client_conn.peername[0] if flow.client_conn and flow.client_conn.peername else ""
+    if not peer or flow.is_replay or is_local_client(peer):
+        return None
+    return peer.removeprefix("::ffff:")
+
+
 Broadcast = Callable[[dict], Awaitable[None]]
 
 
@@ -104,11 +141,20 @@ class Capture:
             # edited while intercepted: filter on what the browser sent, not on the edit
             method, url = orig["method"], orig["url"]
             host_path = url.split("://", 1)[-1].split("?", 1)[0]
-        if not flow_matches(cap, method, url, host_path):
+        replay_of = flow.metadata.get("postscope_replay")
+        if replay_of is not None:
+            # resent from PostScope: always captured, marked like a rule
+            flow.metadata.setdefault("postscope_rules", []).insert(0, tr("↻ resend of #{id}", id=replay_of))
+        elif not flow_matches(cap, method, url, host_path):
             return
 
         body, size, truncated = _body(req, cap.get("max_body_bytes", 20 * 1024 * 1024))
         path_only, _, query = req.path.partition("?")
+        endpoint = f"{req.method} {req.pretty_host}{normalize_path(path_only)}"
+        if cap.get("graphql", True):
+            op = graphql_operation(req.method, path_only, query, req.headers.get("content-type", ""), body)
+            if op:
+                endpoint += f" · {op}"
         summary = self.store.insert_request(
             {
                 "ts": req.timestamp_start or time.time(),
@@ -118,7 +164,7 @@ class Capture:
                 "port": req.port,
                 "path": path_only,
                 "query": query,
-                "endpoint": f"{req.method} {req.pretty_host}{normalize_path(path_only)}",
+                "endpoint": endpoint,
                 "http_version": req.http_version,
                 "headers": _headers(req.headers),
                 "ctype": req.headers.get("content-type", ""),
@@ -126,6 +172,7 @@ class Capture:
                 "size": size,
                 "truncated": truncated,
                 "fp": fingerprint(body, req.headers.get("content-type", ""), query, self.config["repeat"]),
+                "client": _client(flow),
             }
         )
         flow.metadata["postscope_id"] = summary["id"]
@@ -162,6 +209,7 @@ class Capture:
             body, size, truncated = None, len(resp.raw_content or b""), False
         start = flow.request.timestamp_start or time.time()
         end = resp.timestamp_end or time.time()
+        self.store.set_timings(fid, timings(flow))
         summary = self.store.update_response(
             fid,
             {
@@ -242,6 +290,7 @@ class Capture:
         fid = flow.metadata.get("postscope_id")
         if fid is None or flow.error is None:
             return
+        self.store.set_timings(fid, timings(flow))
         summary = self.store.update_error(fid, flow.error.msg)
         if summary:
             summary = self._with_rules(flow, fid) or summary

@@ -16,6 +16,12 @@ DEFAULTS: dict[str, Any] = {
     "api_port": 8081,
     # Accept invalid/self-signed certificates of upstream servers (local test servers)
     "upstream_insecure": False,
+    # Forward everything through another proxy (corporate proxy): "http://host:port", empty = direct
+    "upstream_proxy": "",
+    # Credentials for that proxy, "user:password" (sent as Proxy-Authorization: Basic)
+    "upstream_auth": "",
+    # Proxy also reachable from devices in the local network (phones, other PCs); API stays local
+    "lan_access": False,
     "capture": {
         "enabled": True,
         # Empty list = all methods
@@ -28,6 +34,8 @@ DEFAULTS: dict[str, Any] = {
         "websocket": True,
         "ws_directions": "both",  # both | client | server
         "ws_skip_ping": True,
+        # GraphQL: one endpoint per operation ("POST host/graphql · mutation CreateOrder")
+        "graphql": True,
         "max_body_bytes": 20 * 1024 * 1024,
     },
     "browser": {

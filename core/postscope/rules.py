@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import asyncio
 import random
+import re
 import time
 from typing import Any, Awaitable, Callable
+from urllib.parse import urlsplit
 
 from mitmproxy import http
 
@@ -21,7 +23,8 @@ from .intercept import Interceptor
 from .store import Store
 from .i18n import tr
 
-ACTIONS = ("intercept", "block", "respond", "delay", "bandwidth", "fail", "drop_response", "truncate")
+ACTIONS = ("intercept", "block", "respond", "delay", "bandwidth", "fail", "drop_response", "truncate",
+           "headers", "replace", "redirect")
 PHASES = ("request", "response")
 
 DEFAULT_PARAMS: dict[str, dict[str, Any]] = {
@@ -45,9 +48,16 @@ DEFAULT_PARAMS: dict[str, dict[str, Any]] = {
     "drop_response": {"percent": 100, "mode": "kill", "hang_s": 120, "outage_s": 0},
     # cut the response body after N bytes or to N percent
     "truncate": {"mode": "percent", "value": 50},
+    # rewrite headers: one per line, "Name: value" sets (replaces), "-Name" removes
+    "headers": {"lines": ""},
+    # find/replace text or regex in the body (request or response) or in the URL (request)
+    "replace": {"find": "", "replace": "", "regex": False, "target": "body"},
+    # send the request to another server: scheme://host[:port][/path prefix]; path + query stay
+    "redirect": {"target": "", "keep_host": False},
 }
 # Phase is fixed for most actions
-FIXED_PHASE = {"block": "request", "respond": "request", "fail": "request", "drop_response": "response", "truncate": "response"}
+FIXED_PHASE = {"block": "request", "respond": "request", "fail": "request", "drop_response": "response", "truncate": "response",
+               "redirect": "request"}
 
 
 def normalize_rule(data: dict) -> dict:
@@ -59,6 +69,24 @@ def normalize_rule(data: dict) -> dict:
     if phase not in PHASES:
         raise ValueError(tr("Unknown phase: {name}", name=phase))
     params = {**DEFAULT_PARAMS[action], **(data.get("params") or {})}
+    if action == "replace":
+        if not str(params.get("find") or ""):
+            raise ValueError(tr("Find text is empty"))
+        if params.get("regex"):
+            try:
+                re.compile(str(params["find"]))
+            except re.error as e:
+                raise ValueError(tr("Invalid regular expression: {err}", err=e)) from e
+        if params.get("target") not in ("body", "url"):
+            params["target"] = "body"
+        if params["target"] == "url":
+            phase = "request"
+    if action == "redirect":
+        target = str(params.get("target") or "").strip()
+        sp = urlsplit(target)
+        if sp.scheme not in ("http", "https") or not sp.hostname:
+            raise ValueError(tr("Redirect target must be a URL like https://staging.example.com"))
+        params["target"] = target
     methods = [str(m).upper() for m in (data.get("methods") or []) if str(m).strip()]
     return {
         "name": (data.get("name") or "").strip() or action,
@@ -78,6 +106,67 @@ def rule_matches(rule: dict, method: str, url: str, host_path: str) -> bool:
     if rule["methods"] and method.upper() not in rule["methods"]:
         return False
     return not rule["pattern"] or _match_one(rule["pattern"], url, host_path)
+
+
+def apply_header_lines(headers: http.Headers, text: str) -> list[str]:
+    """Lines "Name: value" set (replace) a header, "-Name" removes it. Returns the changes."""
+    changes = []
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith("-"):
+            name = line[1:].strip()
+            if name and name in headers:
+                del headers[name]
+                changes.append(f"-{name}")
+        elif ":" in line:
+            k, v = line.split(":", 1)
+            if k.strip():
+                headers[k.strip()] = v.strip()
+                changes.append(k.strip())
+    return changes
+
+
+def replace_text(text: str, p: dict) -> tuple[str, int]:
+    find, repl = str(p.get("find") or ""), str(p.get("replace") or "")
+    if not find:
+        return text, 0
+    if p.get("regex"):
+        return re.subn(find, repl, text)
+    return text.replace(find, repl), text.count(find)
+
+
+def _replace_in_message(msg: http.Message, p: dict) -> int | None:
+    """Find/replace in a decoded text body. None = binary body (skipped)."""
+    content = msg.get_content(strict=False) or b""
+    try:
+        text = content.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    new, n = replace_text(text, p)
+    if n:
+        msg.content = new.encode("utf-8")  # re-encoded per Content-Encoding, Content-Length updated
+    return n
+
+
+def _redirect(flow: http.HTTPFlow, target: str, keep_host: bool) -> str:
+    sp = urlsplit(target)
+    req = flow.request
+    old_host_header = req.headers.get("host")
+    flow.metadata.setdefault("postscope_redirected_from", req.pretty_url)
+    req.scheme = sp.scheme
+    req.host = sp.hostname or req.host
+    req.port = sp.port or (443 if sp.scheme == "https" else 80)
+    prefix = sp.path.rstrip("/")
+    if prefix and not req.path.startswith(prefix + "/"):
+        req.path = prefix + req.path
+    if keep_host and old_host_header:
+        req.headers["host"] = old_host_header
+    else:
+        default = (sp.scheme == "https" and req.port == 443) or (sp.scheme == "http" and req.port == 80)
+        req.headers["host"] = req.host if default else f"{req.host}:{req.port}"
+    return req.pretty_url
 
 
 def _parse_headers(text: str) -> list[tuple[bytes, bytes]]:
@@ -144,7 +233,11 @@ class Rules:
             return []
         host_path = f"{req.pretty_host}{req.path.split('?', 1)[0]}"
         url = req.pretty_url
-        return [r for r in self.rules if r["phase"] == phase and rule_matches(r, req.method, url, host_path)]
+        # after a redirect rule, later rules still match the URL the browser asked for
+        orig = flow.metadata.get("postscope_redirected_from")
+        orig_hp = orig.split("://", 1)[-1].split("?", 1)[0] if orig else ""
+        return [r for r in self.rules if r["phase"] == phase and (
+            rule_matches(r, req.method, url, host_path) or (orig and rule_matches(r, req.method, orig, orig_hp)))]
 
     async def _intercept(self, flow: http.HTTPFlow, phase: str, rule: dict) -> bool:
         """Hold the flow; returns True if it was dropped."""
@@ -222,6 +315,25 @@ class Rules:
             flow.response = http.Response.make(status, str(p.get("body", "")).encode(), _parse_headers(p.get("headers", "")))
             self._fire(flow, rule, tr("response {status}", status=status))
             return True
+        elif a == "headers":
+            changes = apply_header_lines(flow.request.headers, p.get("lines", ""))
+            if changes:
+                self._fire(flow, rule, ", ".join(changes))
+        elif a == "replace":
+            if p.get("target") == "url":
+                new, n = replace_text(flow.request.pretty_url, p)
+                if n:
+                    try:
+                        flow.request.url = new
+                        self._fire(flow, rule, tr("{n}× in the URL", n=n))
+                    except ValueError:
+                        self._fire(flow, rule, tr("result is not a valid URL, unchanged"))
+            else:
+                n = _replace_in_message(flow.request, p)
+                if n:
+                    self._fire(flow, rule, tr("{n}× in the body", n=n))
+        elif a == "redirect":
+            self._fire(flow, rule, "→ " + _redirect(flow, p.get("target", ""), bool(p.get("keep_host"))))
         elif a == "fail":
             if random.uniform(0, 100) < float(p.get("percent", 0)):
                 if p.get("mode") == "status":
@@ -273,6 +385,14 @@ class Rules:
                     self._start_outage(flow.request.pretty_host, outage)
             flow.kill()
             return True
+        elif a == "headers":
+            changes = apply_header_lines(flow.response.headers, p.get("lines", ""))
+            if changes:
+                self._fire(flow, rule, ", ".join(changes))
+        elif a == "replace":
+            n = _replace_in_message(flow.response, p)
+            if n:
+                self._fire(flow, rule, tr("{n}× in the body", n=n))
         elif a == "truncate":
             content = flow.response.get_content(strict=False) or b""
             value = float(p.get("value", 0))

@@ -4,7 +4,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import re
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import TYPE_CHECKING, Any
 
 from fastapi import Body, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -19,6 +21,7 @@ from .automation import DEFAULT_RUN, to_json, to_selenium, to_toml
 from .cdp import CdpError
 from . import har
 from . import scenario
+from . import replay
 from .export import RENDERERS, export
 from .rules import DEFAULT_PARAMS, FIXED_PHASE, normalize_rule
 from .throttle import PRESETS, custom_conditions
@@ -90,6 +93,7 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
             "api_port": cfg["api_port"],
             "proxy_running": core.proxy_running,
             "proxy_error": core.proxy_error,
+        "upstream_proxy": cfg["upstream_proxy"] or None,
             "current_session_id": store.current_session_id,
             "capture_enabled": cfg["capture"]["enabled"],
             "data_dir": str(core.data_dir),
@@ -103,6 +107,16 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
 
     @app.put("/api/settings")
     async def put_settings(values: dict = Body(...)) -> dict:
+        if "upstream_proxy" in values:
+            values["upstream_proxy"] = up = str(values.get("upstream_proxy") or "").strip().rstrip("/")
+            if up:
+                sp = urlsplit(up)
+                if sp.scheme not in ("http", "https") or not sp.hostname or not sp.port:
+                    raise HTTPException(400, tr("Upstream proxy must look like http://proxy.example.com:3128"))
+        if "upstream_auth" in values:
+            ua = str(values.get("upstream_auth") or "")
+            if ua and ":" not in ua:
+                raise HTTPException(400, tr("Proxy credentials must be user:password"))
         old_proxy = cfg["proxy_port"]
         old_api = cfg["api_port"]
         cfg.update(values)
@@ -174,6 +188,14 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
     def flows(session_id: int | None = None) -> dict:
         return {"flows": store.list_flows(session_id)}
 
+    @app.get("/api/flows/search")
+    def search_flows(session_id: int, q: str = "") -> dict:
+        try:
+            hits = store.search_flows(session_id, q)
+        except re.error as e:
+            raise HTTPException(400, tr("Invalid regular expression: {err}", err=e)) from e
+        return {"hits": {str(k): v for k, v in hits.items()}}
+
     @app.get("/api/flows/{fid}")
     def flow(fid: int) -> dict[str, Any]:
         f = store.get_flow(fid)
@@ -244,6 +266,21 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
         content, media, ext = export(store, VERSION, ids, fmt, payload.get("title", ""), payload.get("comment", ""),
                                      payload.get("fields"), mask, cfg["ui"])
         return Response(content=content, media_type=media, headers={"X-Export-Ext": ext})
+
+    @app.post("/api/flows/{fid}/resend")
+    async def resend(fid: int, payload: dict = Body(default={})) -> dict:
+        f = store.get_flow(fid)
+        if not f:
+            raise HTTPException(404)
+        if f["kind"] == "ws":
+            raise HTTPException(400, tr("WebSocket messages can't be resent"))
+        edits = payload.get("edits")
+        if f["req_truncated"] and not (edits and (edits.get("body") is not None or edits.get("body_b64") is not None)):
+            raise HTTPException(400, tr("The request body was stored truncated, it can't be resent unchanged"))
+        try:
+            return await replay.resend(f, edits, payload.get("count", 1), payload.get("interval_ms", 0))
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
 
     @app.get("/api/flows/{fid}/history")
     def history(fid: int) -> dict:
@@ -336,6 +373,13 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
         else:
             raise HTTPException(400, tr("Unknown profile: {name}", name=preset))
         return await core.throttle.set(preset, conditions)
+
+    # ---------- other devices in the local network ----------
+    @app.get("/api/lan")
+    def lan_info() -> dict:
+        from .lan import local_addresses
+        return {"enabled": bool(cfg["lan_access"]), "addresses": local_addresses(), "port": cfg["proxy_port"],
+                "cert_url": "http://mitm.it"}
 
     # ---------- scenarios: rules + portable settings + profiles + tests in one file ----------
     @app.post("/api/scenario/export")

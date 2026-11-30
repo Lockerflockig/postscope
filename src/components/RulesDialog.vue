@@ -15,8 +15,11 @@ const ACTIONS: { value: RuleAction; label: string; hint: string }[] = [
   { value: "fail", label: "Failure rate", hint: "Some of the requests fail (randomly)." },
   { value: "drop_response", label: "Drop response", hint: "The server gets and processes the request, but its response never reaches the browser (e.g. a POST without OK). Disconnect immediately or hang until a timeout." },
   { value: "truncate", label: "Truncate response", hint: "The response body is cut off (Content-Length matches the shortened length)." },
+  { value: "headers", label: "Headers", hint: "Set, replace or remove headers of the request or the response." },
+  { value: "replace", label: "Find & replace", hint: "Replace text (or a regular expression) in the request or response body, or in the request URL." },
+  { value: "redirect", label: "Redirect host", hint: "Send the request to another server (e.g. production → staging). Path and query stay; later rules still match the original URL." },
 ];
-const DEFAULTS: Record<RuleAction, Record<string, string | number>> = {
+const DEFAULTS: Record<RuleAction, Rule["params"]> = {
   intercept: {},
   block: {},
   respond: { status: 200, headers: "Content-Type: application/json", body: "{}" },
@@ -25,6 +28,9 @@ const DEFAULTS: Record<RuleAction, Record<string, string | number>> = {
   fail: { percent: 50, mode: "kill", status: 503 },
   drop_response: { percent: 100, mode: "kill", hang_s: 120, outage_s: 0 },
   truncate: { mode: "percent", value: 50 },
+  headers: { lines: "" },
+  replace: { find: "", replace: "", regex: false, target: "body" },
+  redirect: { target: "", keep_host: false },
 };
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
@@ -44,6 +50,17 @@ function setAction(a: RuleAction) {
   editing.value.action = a;
   editing.value.params = { ...DEFAULTS[a] };
   editing.value.phase = ["truncate", "bandwidth", "drop_response"].includes(a) ? "response" : "request";
+}
+
+function setReplaceTarget(v: string) {
+  const r = editing.value!;
+  if (v === "url") {
+    r.params.target = "url";
+    r.phase = "request";
+  } else {
+    r.params.target = "body";
+    r.phase = v as "request" | "response";
+  }
 }
 
 function toggleMethod(m: string) {
@@ -100,6 +117,9 @@ function summary(r: Rule): string {
       (p.mode === "hang" ? t("response hangs {s} s", { s: p.hang_s }) : t("response dropped")) +
       (Number(p.outage_s) ? " + " + t("outage {s} s", { s: p.outage_s }) : ""),
     truncate: p.mode === "percent" ? t("to {v} %", { v: p.value }) : t("after {v} B", { v: p.value }),
+    headers: `${part}: ` + String(p.lines || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean).join(", "),
+    replace: `${p.target === "url" ? "URL" : part}: "${p.find}" → "${p.replace}"${p.regex ? " (re)" : ""}`,
+    redirect: `→ ${p.target}`,
   };
   const methods = r.methods.length ? r.methods.join(",") : t("all");
   const hits = r.max_hits
@@ -227,6 +247,39 @@ function summary(r: Rule): string {
             <span>{{ t("Outage at the same time (s)") }}</span><input v-model.number="editing.params.outage_s" type="number" min="0" />
           </div>
           <small>{{ t("0 = only this response. Otherwise the \"network\" to the host fails for that long: open WebSockets are cut, new connections fail. That makes the app show its network warning like on a real drop.") }}</small>
+        </template>
+        <template v-else-if="editing.action === 'headers'">
+          <div class="field inline">
+            <span>{{ t("Change headers of the") }}</span>
+            <select v-model="editing.phase">
+              <option value="request">{{ t("Request (before it goes to the server)") }}</option>
+              <option value="response">{{ t("Response (before it goes to the browser)") }}</option>
+            </select>
+          </div>
+          <div class="field">
+            <span>{{ t("One per line: \"Name: value\" sets or replaces, \"-Name\" removes") }}</span>
+            <textarea v-model="editing.params.lines" rows="4" class="mono" spellcheck="false" placeholder="X-Debug: 1&#10;-Cookie" />
+          </div>
+        </template>
+        <template v-else-if="editing.action === 'replace'">
+          <div class="field inline">
+            <span>{{ t("Where") }}</span>
+            <select :value="editing.params.target === 'url' ? 'url' : editing.phase"
+              @change="setReplaceTarget(($event.target as HTMLSelectElement).value)">
+              <option value="request">{{ t("Request body") }}</option>
+              <option value="response">{{ t("Response body") }}</option>
+              <option value="url">{{ t("Request URL") }}</option>
+            </select>
+          </div>
+          <div class="field"><span>{{ t("Find") }}</span><input v-model="editing.params.find" class="mono" /></div>
+          <div class="field"><span>{{ t("Replace with") }}</span><input v-model="editing.params.replace" class="mono" /></div>
+          <label class="check"><input v-model="editing.params.regex" type="checkbox" /> {{ t("Regular expression (Python syntax, \\1 for groups)") }}</label>
+          <small>{{ t("Bodies are replaced as decoded text (gzip etc. is handled); binary bodies are skipped.") }}</small>
+        </template>
+        <template v-else-if="editing.action === 'redirect'">
+          <div class="field"><span>{{ t("Target") }}</span><input v-model.trim="editing.params.target" class="mono" placeholder="https://staging.example.com" /></div>
+          <small>{{ t("Scheme, host and port are replaced; an optional path in the target is put in front of the original path.") }}</small>
+          <label class="check"><input v-model="editing.params.keep_host" type="checkbox" /> {{ t("Keep the original Host header (for servers with virtual hosts)") }}</label>
         </template>
         <template v-else-if="editing.action === 'truncate'">
           <div class="field inline">
