@@ -49,6 +49,8 @@ DE: dict[str, str] = {
     "certificate and confirm 'Trust this CA to identify websites'. This is needed only once per test profile.":
         "Zertifikat konnte nicht automatisch installiert werden. Auf der geöffneten Seite mitm.it das "
         "Firefox-Zertifikat herunterladen und 'Websites identifizieren' bestätigen. Das ist pro Testprofil nur einmal nötig.",
+    "PostScope: LAN access is off": "PostScope: LAN-Zugriff ist aus",
+    "PostScope: only clients from private networks are allowed": "PostScope: Nur Clients aus privaten Netzen sind erlaubt",
     "PostScope: devices in the network can't reach this PC's local services through the proxy.":
         "PostScope: Geräte im Netzwerk können über den Proxy keine lokalen Dienste dieses PCs erreichen.",
     "Upstream proxy must look like http://proxy.example.com:3128": "Upstream-Proxy muss wie http://proxy.example.com:3128 aussehen",
@@ -64,6 +66,24 @@ DE: dict[str, str] = {
     "server reset the connection after {s:.1f} s ({err})": "Server hat die Verbindung nach {s:.1f} s zurückgesetzt ({err})",
     "Upstream proxy refused CONNECT: {line}": "Upstream-Proxy hat CONNECT abgelehnt: {line}",
     "{name} must be a number": "{name} muss eine Zahl sein",
+    "Enter the upstream proxy without user name, password or path; credentials go into the separate field":
+        "Upstream-Proxy ohne Benutzername, Passwort oder Pfad eingeben; Zugangsdaten gehören in das eigene Feld",
+    "error: {err}": "Fehler: {err}",
+    "Stop the running sequence first": "Zuerst die laufende Abfolge stoppen",
+    "Item {n}: {err}": "Eintrag {n}: {err}",
+    "Sequence is already running": "Die Abfolge läuft bereits",
+    "No scenarios loaded": "Keine Szenarien geladen",
+    "Sequence is not running": "Die Abfolge läuft nicht",
+    "No such scenario in the sequence": "Dieses Szenario gibt es in der Abfolge nicht",
+    "Packet simulation skipped: {what}": "Paket-Simulation übersprungen: {what}",
+    "Packet simulation not started: {err}": "Paket-Simulation nicht gestartet: {err}",
+    "Test could not be started: {err}": "Test konnte nicht gestartet werden: {err}",
+    "No network interface with a default route found": "Keine Netzwerkschnittstelle mit Standardroute gefunden",
+    "cgroup v2 (unified hierarchy) required": "cgroup v2 (unified hierarchy) erforderlich",
+    "Existing traffic control setup found, not touched: {list}. PostScope only replaces the kernel's default qdiscs. Remove that setup first (e.g. tc qdisc del dev <dev> root) or run the simulation on another machine.":
+        "Vorhandene Traffic-Control-Einrichtung gefunden, nicht verändert: {list}. PostScope ersetzt nur die Standard-Qdiscs "
+        "des Kernels. Diese Einrichtung zuerst entfernen (z. B. tc qdisc del dev <dev> root) oder die Simulation auf einem "
+        "anderen Rechner laufen lassen.",
     "Find text is empty": "Suchtext ist leer",
     "Redirect target must be a URL like https://staging.example.com": "Umleitungsziel muss eine URL wie https://staging.example.com sein",
     "{n}× in the URL": "{n}× in der URL",

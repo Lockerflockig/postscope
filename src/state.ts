@@ -3,7 +3,7 @@ import { api, connectWs } from "./api";
 import { i18n, setLang, t } from "./i18n";
 import { isInterceptPopout, popoutAlive } from "./util/popout";
 import { timeOpts } from "./util/format";
-import type { AutomationStatus, FlowSummary, Intercept, NetSimStatus, Rule, Session, Settings, Status, TestScript, ThrottleStatus } from "./types";
+import type { AutomationStatus, FlowSummary, Intercept, NetSimStatus, Rule, SequenceStatus, Session, Settings, Status, TestScript, ThrottleStatus } from "./types";
 
 interface Toast {
   id: number;
@@ -42,6 +42,8 @@ export const state = reactive({
   showAutomation: false,
   showNetSim: false,
   showScenario: false,
+  scenarioTab: "export" as "export" | "import" | "sequence",
+  sequence: { items: [], index: -1, running: false, busy: false, use_settings: false, auto: null, sessions: {}, notes: {}, error: null } as SequenceStatus,
   resendId: null as number | null, // flow shown in the "Edit and resend" dialog
   netsim: { available: false, missing: [], running: false, starting: false, profile: null, draft: null, interfaces: [], mode: "",
     outage_left_s: 0, error: null, presets: {} } as NetSimStatus,
@@ -106,6 +108,10 @@ export async function loadAutomation(): Promise<void> {
   state.scripts = r.scripts;
 }
 
+export async function loadSequence(): Promise<void> {
+  state.sequence = await api.get<SequenceStatus>("/api/sequence");
+}
+
 export async function loadNetSim(): Promise<void> {
   state.netsim = await api.get<NetSimStatus>("/api/netsim");
 }
@@ -139,7 +145,7 @@ export async function viewSession(id: number): Promise<void> {
 
 function upsertFlow(f: FlowSummary): void {
   if (f.session_id !== state.viewSessionId) return;
-  if (state.fullText && state.search.trim()) scheduleFullText(1000);
+  if (state.fullText && state.search.trim()) scheduleFullText(1000, true);
   const i = state.flows.findIndex((x) => x.id === f.id);
   if (i >= 0) state.flows[i] = f;
   else state.flows.push(f);
@@ -159,6 +165,7 @@ export function startLive(): void {
       else if (msg.type === "intercepts") setIntercepts(msg.intercepts);
       else if (msg.type === "throttle") state.throttle = msg.throttle;
       else if (msg.type === "netsim") state.netsim = msg.netsim;
+      else if (msg.type === "sequence") state.sequence = msg.sequence;
       else if (msg.type === "automation") {
         state.automation = msg.automation;
         if (msg.steps) {
@@ -225,9 +232,17 @@ function patternMatcher(q: string): ((f: FlowSummary) => boolean) | null {
 // ---------- full-text search in the core (bodies + headers), debounced ----------
 let ftTimer: ReturnType<typeof setTimeout> | null = null;
 let ftSeq = 0;
-export function scheduleFullText(ms = 300): void {
-  if (ftTimer) clearTimeout(ftTimer);
-  ftTimer = setTimeout(runFullText, ms);
+/** Typing: debounce (restart the timer). New flows: throttle (keep a pending timer), otherwise
+ * a steady stream of flows would postpone the search forever. */
+export function scheduleFullText(ms = 300, throttle = false): void {
+  if (ftTimer) {
+    if (throttle) return;
+    clearTimeout(ftTimer);
+  }
+  ftTimer = setTimeout(() => {
+    ftTimer = null;
+    runFullText();
+  }, ms);
 }
 async function runFullText(): Promise<void> {
   const q = state.search.trim();

@@ -19,6 +19,7 @@ import subprocess
 import sys
 import time
 
+from ..i18n import set_language
 from .linux import LinuxNetem, default_runner
 from .profile import has_outages, normalize
 
@@ -116,6 +117,7 @@ def helper_main(port: int, token: str, pid: int, dry_run: bool = False) -> int:
                     stop = True
                     break
                 if msg.get("cmd") == "apply":
+                    set_language(msg.get("lang"))
                     try:
                         profile = normalize(msg.get("profile"))
                         if net.active:

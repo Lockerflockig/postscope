@@ -3,7 +3,7 @@ import { nextTick, onMounted, ref, watch } from "vue";
 import { initApi, waitForCore } from "./api";
 import { t } from "./i18n";
 import { isInterceptPopout, startHeartbeat } from "./util/popout";
-import { closeDialog, dialog, loadAutomation, loadNetSim, loadIntercepts, loadRules, loadThrottle, loadSessions, loadSettings, loadStatus, startLive, state } from "./state";
+import { closeDialog, dialog, loadAutomation, loadNetSim, loadSequence, loadIntercepts, loadRules, loadThrottle, loadSessions, loadSettings, loadStatus, startLive, state } from "./state";
 import RulesDialog from "./components/RulesDialog.vue";
 import InterceptPanel from "./components/InterceptPanel.vue";
 import ExportDialog from "./components/ExportDialog.vue";
@@ -202,6 +202,7 @@ onMounted(async () => {
     await loadThrottle();
     await loadAutomation();
     await loadNetSim();
+    await loadSequence();
     if (isInterceptPopout) {
       startHeartbeat();
       document.title = "PostScope – " + t("Held");

@@ -22,6 +22,7 @@ from .cdp import CdpError
 from . import har
 from . import scenario
 from . import replay
+from .sequence import Sequence
 from .export import RENDERERS, export
 from .rules import DEFAULT_PARAMS, FIXED_PHASE, normalize_rule
 from .throttle import PRESETS, custom_conditions
@@ -93,7 +94,7 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
             "api_port": cfg["api_port"],
             "proxy_running": core.proxy_running,
             "proxy_error": core.proxy_error,
-        "upstream_proxy": cfg["upstream_proxy"] or None,
+            "upstream_proxy": cfg["upstream_proxy"] or None,
             "current_session_id": store.current_session_id,
             "capture_enabled": cfg["capture"]["enabled"],
             "data_dir": str(core.data_dir),
@@ -113,6 +114,8 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
                 sp = urlsplit(up)
                 if sp.scheme not in ("http", "https") or not sp.hostname or not sp.port:
                     raise HTTPException(400, tr("Upstream proxy must look like http://proxy.example.com:3128"))
+                if sp.username or sp.password or sp.path or sp.query:
+                    raise HTTPException(400, tr("Enter the upstream proxy without user name, password or path; credentials go into the separate field"))
         if "upstream_auth" in values:
             ua = str(values.get("upstream_auth") or "")
             if ua and ":" not in ua:
@@ -451,6 +454,44 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
             done.append(tr("{n} tests", n=len(parsed["tests"])))
 
         return {"done": done, "notes": notes}
+
+    # ---------- scenario sequence (play several scenarios one after another) ----------
+    seq = Sequence(core, put_settings, lambda preset: put_throttle({"preset": preset}), rules_changed)
+    core.sequence = seq
+
+    async def _seq(coro) -> dict:
+        try:
+            res = await coro
+        except (RuntimeError, ValueError) as e:
+            raise HTTPException(409 if isinstance(e, RuntimeError) else 400, str(e)) from e
+        await seq._changed()
+        return res
+
+    @app.get("/api/sequence")
+    def sequence_status() -> dict:
+        return seq.status()
+
+    @app.put("/api/sequence")
+    async def sequence_load(payload: dict = Body(...)) -> dict:
+        async def load():
+            return seq.load(payload.get("items") or [], bool(payload.get("use_settings")))
+        return await _seq(load())
+
+    @app.post("/api/sequence/start")
+    async def sequence_start(payload: dict = Body(default={})) -> dict:
+        return await _seq(seq.start(int(payload.get("index") or 0), payload.get("auto"), payload.get("use_settings")))
+
+    @app.post("/api/sequence/next")
+    async def sequence_next() -> dict:
+        return await _seq(seq.next())
+
+    @app.post("/api/sequence/goto")
+    async def sequence_goto(payload: dict = Body(...)) -> dict:
+        return await _seq(seq.goto(int(payload.get("index", -1))))
+
+    @app.post("/api/sequence/stop")
+    async def sequence_stop() -> dict:
+        return await _seq(seq.stop())
 
     # ---------- packet simulation (Linux tc netem via root helper) ----------
     @app.get("/api/netsim")

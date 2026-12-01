@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { SequenceStatus } from "../types";
 import { computed, ref } from "vue";
 import { api } from "../api";
 import { t } from "../i18n";
@@ -64,6 +65,22 @@ async function importHar(e: Event) {
     await viewSession(r.session_id);
     toast(t("Imported {n} entries into a new session", { n: r.count }));
   });
+}
+
+// ---------- scenario sequence ----------
+const seqTitle = computed(() => {
+  const s = state.sequence;
+  const it = s.items[s.index];
+  const notes = s.notes[String(s.index)] ?? [];
+  return [it?.note, ...notes, s.error].filter(Boolean).join("\n\n");
+});
+async function seqNext() {
+  const r = await run(() => api.post<SequenceStatus>("/api/sequence/next", {}));
+  if (r) state.sequence = r;
+}
+async function seqStop() {
+  const r = await run(() => api.post<SequenceStatus>("/api/sequence/stop", {}));
+  if (r) state.sequence = r;
 }
 
 async function toggleCapture() {
@@ -175,7 +192,14 @@ const automationLabel = computed(() =>
       <button :title="t('Record tests and replay them repeatedly (Chromium)')" :class="{ on: state.automation.mode !== 'idle' }"
         @click="openAutomation">{{ automationLabel }}</button>
       <button :title="t('Export a report as HTML, Markdown or JSON')" @click="state.showExport = true">{{ t("Export") }}</button>
-      <button :title="t('Export or import a scenario (rules, settings, simulation profiles, tests)')" @click="state.showScenario = true">⇅ {{ t("Scenario") }}</button>
+      <button :title="t('Export or import a scenario (rules, settings, simulation profiles, tests)')" @click="state.scenarioTab = state.sequence.running ? 'sequence' : state.scenarioTab; state.showScenario = true">⇅ {{ t("Scenario") }}</button>
+      <span v-if="state.sequence.running" class="seq-bar" :title="seqTitle">
+        <span class="seq-pos">{{ state.sequence.busy ? "…" : "▶" }} {{ state.sequence.index + 1 }}/{{ state.sequence.items.length }}</span>
+        <span class="seq-cur">{{ state.sequence.items[state.sequence.index]?.name }}</span>
+        <span v-if="state.sequence.auto" class="dim">{{ t("auto") }}</span>
+        <button v-else class="small" :disabled="state.sequence.busy" @click="seqNext">{{ state.sequence.index + 1 < state.sequence.items.length ? t("Next ▸") : t("Finish") }}</button>
+        <button class="small" :title="t('Stop sequence (restores your rules and session)')" @click="seqStop">■</button>
+      </span>
       <button :title="t('Settings')" @click="state.showSettings = true">⚙</button>
     </div>
   </header>

@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from ..i18n import tr
+from ..i18n import language, tr
 from .linux import check_available
 from .profile import PRESETS, normalize
 
@@ -189,7 +189,7 @@ class NetSim:
                     raise
                 finally:
                     self.starting = False
-            reply = await self._send({"cmd": "apply", "profile": prof})
+            reply = await self._send({"cmd": "apply", "profile": prof, "lang": language()})
             if not reply.get("ok"):
                 self.error = reply.get("error")
                 await self._stop_locked()

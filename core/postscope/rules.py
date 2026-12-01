@@ -9,6 +9,7 @@ Intercept holds the flow inside the hook (see intercept.py) until the UI decides
 from __future__ import annotations
 
 import asyncio
+import logging
 import random
 import re
 import time
@@ -23,6 +24,8 @@ from .intercept import Interceptor
 from .store import Store
 from .i18n import tr
 from .partial import send_partial
+
+log = logging.getLogger("postscope")
 
 ACTIONS = ("intercept", "block", "respond", "delay", "bandwidth", "fail", "drop_response", "truncate",
            "headers", "replace", "redirect", "cut_upload")
@@ -181,6 +184,13 @@ def _redirect(flow: http.HTTPFlow, target: str, keep_host: bool) -> str:
     return req.pretty_url
 
 
+def _origin_host(flow: http.HTTPFlow) -> str:
+    """Host the browser asked for (before a redirect rule): outages are keyed by it, because the
+    outage check runs before any rule on the next request."""
+    orig = flow.metadata.get("postscope_redirected_from")
+    return (urlsplit(orig).hostname or flow.request.pretty_host) if orig else flow.request.pretty_host
+
+
 def _parse_headers(text: str) -> list[tuple[bytes, bytes]]:
     out = []
     for line in (text or "").splitlines():
@@ -290,18 +300,27 @@ class Rules:
         self._fire(flow, rule, tr("upload cut after {n} of {total} B, both sides hang {s:.0f} s{extra}",
                                   n=n, total=len(body), s=hang, extra=extra))
         if outage:
-            self._start_outage(flow.request.pretty_host, outage)
-        # show the request in the list right away, not only after the hang
-        if self.capture_now:
-            await self.capture_now(flow)
-        server = asyncio.get_running_loop().create_task(send_partial(
-            flow.request.copy(), n, hang,
-            upstream=str(self.config["upstream_proxy"] or ""), upstream_auth=str(self.config["upstream_auth"] or ""),
-            insecure=bool(self.config["upstream_insecure"])))
-        await asyncio.sleep(hang)
-        report = await server
-        flow.metadata.setdefault("postscope_rules", []).append(tr("server: {report}", report=report))
-        flow.kill()
+            self._start_outage(_origin_host(flow), outage)
+        # the browser's request must never reach the server in full: kill in any case
+        try:
+            server = asyncio.get_running_loop().create_task(send_partial(
+                flow.request.copy(), n, hang,
+                upstream=str(self.config["upstream_proxy"] or ""), upstream_auth=str(self.config["upstream_auth"] or ""),
+                insecure=bool(self.config["upstream_insecure"])))
+            # show the request in the list right away, not only after the hang
+            if self.capture_now:
+                try:
+                    await self.capture_now(flow)
+                except Exception:  # noqa: BLE001 - capture problems must not change the simulation
+                    log.exception("early capture failed")
+            await asyncio.sleep(hang)
+            try:
+                report = await server
+            except Exception as e:  # noqa: BLE001
+                report = tr("error: {err}", err=e)
+            flow.metadata.setdefault("postscope_rules", []).append(tr("server: {report}", report=report))
+        finally:
+            flow.kill()
 
     # ---------- simulated outage (drop_response with outage_s) ----------
     def _start_outage(self, host: str, seconds: float) -> None:
@@ -328,6 +347,8 @@ class Rules:
             flow.kill()
             return
         for rule in self._matching(flow, "request"):
+            if not rule["enabled"]:
+                continue  # reached max_hits while an earlier rule of this flow was waiting
             if await self._request_rule(flow, rule):
                 return
 
@@ -393,6 +414,8 @@ class Rules:
         if flow.response is None:
             return
         for rule in self._matching(flow, "response"):
+            if not rule["enabled"]:
+                continue
             if await self._response_rule(flow, rule):
                 return
 
@@ -420,12 +443,12 @@ class Rules:
                 hang = max(0.0, float(p.get("hang_s", 120)))
                 self._fire(flow, rule, tr("response held back, disconnected after {s:.0f} s{extra}", s=hang, extra=extra))
                 if outage:
-                    self._start_outage(flow.request.pretty_host, outage)
+                    self._start_outage(_origin_host(flow), outage)
                 await asyncio.sleep(hang)
             else:
                 self._fire(flow, rule, tr("response dropped, connection cut{extra}", extra=extra))
                 if outage:
-                    self._start_outage(flow.request.pretty_host, outage)
+                    self._start_outage(_origin_host(flow), outage)
             flow.kill()
             return True
         elif a == "headers":

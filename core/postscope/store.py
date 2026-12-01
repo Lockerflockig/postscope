@@ -404,7 +404,7 @@ class Store:
     # ---------- full-text search (bodies, headers, query) ----------
     SEARCH_FIELDS = ("req_body", "resp_body", "req_headers", "resp_headers", "query")
 
-    def search_flows(self, session_id: int, q: str, limit: int = 5000) -> dict[int, list[str]]:
+    def search_flows(self, session_id: int, q: str, limit: int = 50000) -> dict[int, list[str]]:
         """Flow id -> fields containing q. Plain text = case-insensitive substring (SQL LIKE),
         "re:<regex>" = Python regular expression (case-insensitive)."""
         q = q.strip()
@@ -429,7 +429,7 @@ class Store:
         args = [like] * len(self.SEARCH_FIELDS) + [session_id, limit]
         return {r["id"]: [c for c in self.SEARCH_FIELDS if r[c]] for r in self.db.execute(sql, args)}
 
-    def list_flows(self, session_id: int | None = None, ids: list[int] | None = None, limit: int = 5000) -> list[dict]:
+    def list_flows(self, session_id: int | None = None, ids: list[int] | None = None, limit: int = 50000) -> list[dict]:
         cols = ", ".join(f"f.{c.strip()}" for c in SUMMARY_COLS.split(","))
         sql = (
             f"SELECT {cols}, p.ts AS prev_ts, "
@@ -444,10 +444,11 @@ class Store:
         else:
             sql += " WHERE f.session_id=?"
             args.append(session_id if session_id is not None else self.current_session_id)
-        sql += " ORDER BY f.ts ASC, f.id ASC LIMIT ?"
+        # newest `limit` flows, returned oldest first
+        sql += " ORDER BY f.ts DESC, f.id DESC LIMIT ?"
         args.append(limit)
         out = []
-        for r in self.db.execute(sql, args).fetchall():
+        for r in reversed(self.db.execute(sql, args).fetchall()):
             d = dict(r)
             prev_ts = d.pop("prev_ts")
             d["dt_prev_ms"] = (d["ts"] - prev_ts) * 1000 if prev_ts is not None else None

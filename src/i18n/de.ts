@@ -367,6 +367,28 @@ export const de: Record<string, string> = {
     "Nur private Netzwerke dürfen sich verbinden, und Geräte erreichen über den Proxy keine lokalen Dienste dieses PCs. Windows fragt eventuell einmal nach Netzwerkzugriff. Danach wieder ausschalten.",
   "Sent by another device in the network": "Von einem anderen Gerät im Netzwerk gesendet",
 
+  // ---------- scenario sequence ----------
+  Sequence: "Abfolge",
+  "Play several scenarios one after another. Each one replaces the rules, switches the packet simulation and records into its own session; stopping restores your rules and session.":
+    "Mehrere Szenarien nacheinander durchspielen. Jedes ersetzt die Regeln, stellt die Paket-Simulation um und schneidet in eine eigene Session mit; Stopp stellt deine Regeln und Session wieder her.",
+  "Add scenario files …": "Szenario-Dateien hinzufügen …",
+  "packet sim": "Paket-Sim",
+  "from here": "ab hier",
+  "No scenarios loaded": "Keine Szenarien geladen",
+  Options: "Optionen",
+  "Also apply the settings stored in the files": "Auch die Einstellungen aus den Dateien übernehmen",
+  "Automatic: per scenario run a test script once, then wait and continue": "Automatisch: pro Szenario ein Test-Skript einmal abspielen, dann warten und weiter",
+  "then wait (s)": "danach warten (s)",
+  "Wait at least as long as the dead zone plus the app's retries. Needs the test browser started via PostScope.":
+    "Mindestens so lange wie Funkloch plus Wiederholversuche der App warten. Braucht den über PostScope gestarteten Testbrowser.",
+  "For the automatic mode record the sale once under Automation.": "Für den Automatik-Modus den Verkauf einmal unter Automation aufnehmen.",
+  "Stop sequence": "Abfolge stoppen",
+  "Start sequence": "Abfolge starten",
+  auto: "auto",
+  "Next ▸": "Weiter ▸",
+  Finish: "Beenden",
+  "Stop sequence (restores your rules and session)": "Abfolge stoppen (stellt deine Regeln und Session wieder her)",
+
   // ---------- cut upload ----------
   "Cut upload": "Upload abbrechen",
   "Dead zone in the middle of the upload: the server gets the headers (with the full Content-Length) and only part of the body, then the connection goes silent and is cut. The note on the request says what the server did meanwhile.":

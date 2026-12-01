@@ -108,6 +108,9 @@ async def send_partial(req: http.Request, n: int, hold_s: float, *, upstream: st
         report = tr("server kept waiting for the rest of the body ({s:.0f} s)", s=hold_s)
     except (OSError, ssl.SSLError) as e:
         report = tr("server reset the connection after {s:.1f} s ({err})", s=time.monotonic() - t0, err=type(e).__name__)
+    except (ValueError, asyncio.LimitOverrunError, asyncio.IncompleteReadError):
+        # answer line longer than the stream limit: the server did answer
+        report = tr("server answered after {s:.1f} s: {line}", s=time.monotonic() - t0, line="(…)")
     finally:
         w.transport.abort()  # RST, no clean close: the "network" is just gone
     return report

@@ -4,6 +4,7 @@ import { api } from "../api";
 import { t } from "../i18n";
 import { run, state, toast } from "../state";
 import { saveBytes } from "../util/save";
+import SequencePanel from "./SequencePanel.vue";
 
 type Part = "rules" | "settings" | "netsim" | "throttle" | "tests";
 const PART_LABELS: Record<Part, string> = {
@@ -28,7 +29,7 @@ interface Preview {
   problems: string[];
 }
 
-const tab = ref<"export" | "import">("export");
+const tab = computed({ get: () => state.scenarioTab, set: (v) => (state.scenarioTab = v) });
 const busy = ref(false);
 
 // ---------- export ----------
@@ -118,9 +119,11 @@ async function doImport() {
       <nav class="tabs">
         <button :class="{ on: tab === 'export' }" @click="tab = 'export'">{{ t("Export") }}</button>
         <button :class="{ on: tab === 'import' }" @click="tab = 'import'">{{ t("Import") }}</button>
+        <button :class="{ on: tab === 'sequence' }" @click="tab = 'sequence'">{{ t("Sequence") }}<template v-if="state.sequence.running"> ▶</template></button>
       </nav>
 
-      <template v-if="tab === 'export'">
+      <SequencePanel v-if="tab === 'sequence'" />
+      <template v-else-if="tab === 'export'">
         <fieldset>
           <legend>{{ t("Content") }}</legend>
           <label v-for="p in PARTS" :key="p" class="check">

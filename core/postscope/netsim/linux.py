@@ -26,6 +26,8 @@ import subprocess
 from pathlib import Path
 from typing import Callable
 
+from ..i18n import tr
+
 MARK = "0x5053"
 CGROUP = "postscope-netem"
 CG_ROOT = Path("/sys/fs/cgroup")
@@ -184,7 +186,7 @@ class LinuxNetem:
         for line in Path(f"/proc/{pid}/cgroup").read_text().splitlines():
             if line.startswith("0::"):
                 return line[3:] or "/"
-        raise RuntimeError("cgroup v2 (unified hierarchy) required")
+        raise RuntimeError(tr("cgroup v2 (unified hierarchy) required"))
 
     def _ok(self, cmd: list[str], stdin: str | None = None) -> bool:
         return self.run(cmd, stdin, False).returncode == 0
@@ -238,14 +240,14 @@ class LinuxNetem:
         self.cleanup(quiet=True)
         self.ifaces = self.default_interfaces()
         if not self.ifaces:
-            raise RuntimeError("No network interface with a default route found")
+            raise RuntimeError(tr("No network interface with a default route found"))
         foreign = self.foreign_qdiscs(self.ifaces)
         if foreign:
             self.ifaces = []
-            raise RuntimeError(
-                "Existing traffic control setup found, not touched: " + "; ".join(foreign)
-                + ". PostScope only replaces the kernel's default qdiscs. Remove that setup first "
-                  "(e.g. tc qdisc del dev <dev> root) or run the simulation on another machine.")
+            raise RuntimeError(tr(
+                "Existing traffic control setup found, not touched: {list}. PostScope only replaces the kernel's "
+                "default qdiscs. Remove that setup first (e.g. tc qdisc del dev <dev> root) or run the simulation "
+                "on another machine.", list="; ".join(foreign)))
         for mod in ("ifb", "sch_netem", "sch_prio", "cls_fw", "cls_matchall", "cls_flower", "act_mirred",
                     "act_connmark", "nft_socket", "xt_cgroup", "xt_mark"):
             self.run(["modprobe", "-q", mod], None, False)

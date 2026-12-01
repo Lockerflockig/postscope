@@ -82,23 +82,25 @@ def _body(msg: http.Message, limit: int) -> tuple[bytes, int, bool]:
     return raw, size, False
 
 
-def timings(flow: http.HTTPFlow) -> dict | None:
+def timings(flow: http.HTTPFlow, first_on_conn: bool) -> dict | None:
     """Phases of one request in ms, from mitmproxy's timestamps.
 
-    connect = TCP connect to the server incl. DNS, tls = TLS handshake (both only when this
-    request opened the server connection, otherwise reused=True), upload = reading the request
-    from the browser, wait = request complete / connection ready until the first response byte
-    (server time + network; rule delays and held requests count here), download = response body."""
+    connect = TCP connect to the server incl. DNS, tls = TLS handshake: both belong to the first
+    request on a server connection (first_on_conn), later ones get reused=True. mitmproxy opens
+    HTTPS connections eagerly at CONNECT time, so this can't be decided by comparing timestamps.
+    upload = reading the request from the browser, blocked = time in PostScope before the server
+    connection was opened (rules, held requests), wait = request complete / connection ready until
+    the first response byte (server + network), download = response body."""
     req, sc, resp = flow.request, flow.server_conn, flow.response
     if not req or not req.timestamp_start:
         return None
     ms = lambda a, b: round((b - a) * 1000, 1) if a and b and b >= a else None  # noqa: E731
     t: dict = {"upload": ms(req.timestamp_start, req.timestamp_end)}
-    new_conn = bool(sc and sc.timestamp_start and sc.timestamp_start >= req.timestamp_start - 0.001)
-    t["reused"] = bool(sc and sc.timestamp_start) and not new_conn
+    connected = bool(sc and sc.timestamp_start)
+    t["reused"] = connected and not first_on_conn
     ready = req.timestamp_end or req.timestamp_start
-    if new_conn:
-        t["blocked"] = ms(req.timestamp_end or req.timestamp_start, sc.timestamp_start)
+    if connected and first_on_conn:
+        t["blocked"] = ms(req.timestamp_end or req.timestamp_start, sc.timestamp_start)  # None if opened earlier
         t["connect"] = ms(sc.timestamp_start, sc.timestamp_tcp_setup)
         t["tls"] = ms(sc.timestamp_tcp_setup, sc.timestamp_tls_setup)
         ready = max(ready, sc.timestamp_tls_setup or sc.timestamp_tcp_setup or sc.timestamp_start)
@@ -124,6 +126,18 @@ class Capture:
         self.config = config
         self.store = store
         self.broadcast = broadcast
+        self._conns_seen: dict[str, None] = {}  # server connection ids that already had a request
+
+    def _timings(self, flow: http.HTTPFlow) -> dict | None:
+        sc = flow.server_conn
+        first = False
+        if sc is not None and sc.timestamp_start and sc.id not in self._conns_seen:
+            first = True
+            self._conns_seen[sc.id] = None
+            if len(self._conns_seen) > 10000:  # keep it bounded (insertion order = oldest first)
+                for k in list(self._conns_seen)[:5000]:
+                    del self._conns_seen[k]
+        return timings(flow, first)
 
     async def request(self, flow: http.HTTPFlow) -> None:
         fid = flow.metadata.get("postscope_id")
@@ -218,7 +232,7 @@ class Capture:
             body, size, truncated = None, len(resp.raw_content or b""), False
         start = flow.request.timestamp_start or time.time()
         end = resp.timestamp_end or time.time()
-        self.store.set_timings(fid, timings(flow))
+        self.store.set_timings(fid, self._timings(flow))
         summary = self.store.update_response(
             fid,
             {
@@ -299,7 +313,7 @@ class Capture:
         fid = flow.metadata.get("postscope_id")
         if fid is None or flow.error is None:
             return
-        self.store.set_timings(fid, timings(flow))
+        self.store.set_timings(fid, self._timings(flow))
         summary = self.store.update_error(fid, flow.error.msg)
         if summary:
             summary = self._with_rules(flow, fid) or summary

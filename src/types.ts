@@ -52,6 +52,18 @@ export interface Timings {
   reused?: boolean;
 }
 
+export interface SequenceStatus {
+  items: { name: string; note: string; rules: number; netsim: boolean; throttle: string | null; settings: boolean }[];
+  index: number; // active scenario, -1 = not running
+  running: boolean;
+  busy: boolean; // activating a scenario (e.g. waiting for the password prompt)
+  use_settings: boolean;
+  auto: { script_id: number; wait_s: number } | null;
+  sessions: Record<string, number>; // item index -> session id
+  notes: Record<string, string[]>; // item index -> problems while activating
+  error: string | null;
+}
+
 export interface FlowDetail extends FlowSummary {
   timings: Timings | null;
   http_version: string;

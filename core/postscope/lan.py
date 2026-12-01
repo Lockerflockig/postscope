@@ -7,10 +7,12 @@ first and keeps the open proxy from becoming a hole:
 """
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import socket
 
 from mitmproxy import connection, http
+from mitmproxy.proxy.server_hooks import ServerConnectionHookData
 
 from .config import Config
 from .i18n import tr
@@ -75,22 +77,61 @@ def local_addresses() -> list[str]:
     return out
 
 
+async def resolves_to_loopback(host: str, port: int) -> bool:
+    """True if any address the name resolves to is loopback/unspecified (127.0.0.1.nip.io, 127.1, ...)."""
+    if is_loopback_target(host):
+        return True
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError):
+        return False  # unresolvable: the connection fails anyway
+    for info in infos:
+        ip = _ip(str(info[4][0]))
+        if ip and (ip.is_loopback or ip.is_unspecified):
+            return True
+    return False
+
+
+def _peer(client: connection.Client | None) -> str:
+    return client.peername[0] if client and client.peername else ""
+
+
 class LanGuard:
     def __init__(self, config: Config):
         self.config = config
 
-    def client_connected(self, client: connection.Client) -> None:
-        addr = client.peername[0] if client.peername else ""
+    def _refusal(self, addr: str) -> str | None:
+        """Why a client may not use the proxy (None = allowed)."""
         if is_local_client(addr):
-            return
+            return None
         if not self.config["lan_access"]:
-            client.error = "PostScope: LAN access is off"
-        elif not is_private(addr):
-            client.error = "PostScope: only clients from private networks are allowed"
+            return tr("PostScope: LAN access is off")
+        if not is_private(addr):
+            return tr("PostScope: only clients from private networks are allowed")
+        return None
+
+    def client_connected(self, client: connection.Client) -> None:
+        reason = self._refusal(_peer(client))
+        if reason:
+            client.error = reason
+
+    async def server_connect(self, data: ServerConnectionHookData) -> None:
+        # name check alone isn't enough: names like 127.0.0.1.nip.io resolve to this PC
+        addr = _peer(data.client)
+        if is_local_client(addr) or not data.server.address or self.config["upstream_proxy"]:
+            return  # (with an upstream proxy, the server address is that proxy)
+        host, port = data.server.address
+        if await resolves_to_loopback(host, port):
+            data.server.error = tr("PostScope: devices in the network can't reach this PC's local services through the proxy.")
 
     def request(self, flow: http.HTTPFlow) -> None:
-        addr = flow.client_conn.peername[0] if flow.client_conn.peername else ""
+        addr = _peer(flow.client_conn)
         if is_local_client(addr) or flow.is_replay:
+            return
+        reason = self._refusal(addr)
+        if reason:
+            # LAN mode switched off while a device still had an open (keep-alive) connection
+            flow.kill()
             return
         if is_loopback_target(flow.request.host):
             flow.response = http.Response.make(
