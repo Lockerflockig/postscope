@@ -1,6 +1,6 @@
 [package]
 name = "postscope"
-version = "0.2.1"
+version = "0.2.2"
 description = "PostScope - HTTP request analysis and manipulation"
 edition = "2021"
 
