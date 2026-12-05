@@ -56,6 +56,10 @@ class NetSim:
         self._reader: asyncio.Task | None = None
         self._lock = asyncio.Lock()
         self._io_lock = asyncio.Lock()  # one request/reply with the helper at a time
+        # PostScope's listening ports (proxy, API, DevTools): never shaped on lo
+        self.own_ports: Callable[[], list[int]] | None = None
+        # browser started in direct mode (no proxy): its processes are moved into the shaped cgroup
+        self.direct_browser_pid: int | None = None
         self._host_known: set[tuple[int, str]] = set()  # (host entry, address) already routed
         self._host_resolved: dict[tuple[int, str], float] = {}  # (entry, name) -> resolved at (no lookup per connection)
 
@@ -268,7 +272,10 @@ class NetSim:
             if self.profile is None or prof.get("hosts") != self.profile.get("hosts"):
                 self._host_known.clear()  # the helper drops its filters as well
                 self._host_resolved.clear()
-            reply = await self._send({"cmd": "apply", "profile": prof, "lang": language()})
+            msg = {"cmd": "apply", "profile": prof, "lang": language()}
+            if self.own_ports:
+                msg["own_ports"] = self.own_ports()
+            reply = await self._send(msg)
             if not reply.get("ok"):
                 self.error = reply.get("error")
                 await self._stop_locked()
@@ -277,8 +284,27 @@ class NetSim:
             self.interfaces = reply.get("interfaces", [])
             self.mode = reply.get("mode", "")
             self.running = True
+            await self.adopt_browser()
             await self.changed()
             return self.status()
+
+    async def adopt_browser(self, pid: int | None = None) -> None:
+        """Direct mode: the browser's traffic goes straight to the servers, so its processes must be
+        in the shaped cgroup (a browser started while the simulation runs is in it already)."""
+        if pid is not None:
+            self.direct_browser_pid = pid
+        pid = self.direct_browser_pid
+        if not pid or not self.running or self._writer is None:
+            return
+        try:
+            reply = await asyncio.wait_for(self._send({"cmd": "adopt", "pid": pid}), 5)
+        except (asyncio.TimeoutError, OSError, AssertionError) as e:
+            log.warning("direct browser %s not moved into the cgroup: %r", pid, e)
+            return
+        if not reply.get("ok"):
+            log.warning("direct browser %s not moved into the cgroup: %s", pid, reply.get("error"))
+            if "not started by PostScope" in str(reply.get("error")):
+                self.direct_browser_pid = None  # gone or replaced
 
     async def stop(self) -> dict:
         async with self._lock:

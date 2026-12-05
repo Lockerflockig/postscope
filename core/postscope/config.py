@@ -47,6 +47,9 @@ DEFAULTS: dict[str, Any] = {
         "start_url": "about:blank",
         # Chromium: DevTools port for network throttling (127.0.0.1 only). 0 = off
         "cdp_port": 9333,
+        # proxy: through mitmproxy (rules, every browser); direct: Chromium without proxy, recorded
+        # via DevTools, realistic connection behaviour (QUIC, DNS, pooling), no rules
+        "mode": "proxy",
     },
     # Network presets in the top bar. "Custom" values: 0 = unlimited.
     # packet_level (Linux): the presets become packet simulation profiles (tc netem) instead of

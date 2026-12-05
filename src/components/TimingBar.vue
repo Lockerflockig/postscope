@@ -7,6 +7,8 @@ import { fmtDuration } from "../util/format";
 const props = defineProps<{ timings: Timings }>();
 
 const PHASES: { key: keyof Timings; label: string; hint: string; cls: string }[] = [
+  { key: "queued", label: "Queued", hint: "Waiting inside the browser before the request could start (connection limit, priorities); direct mode", cls: "ph-blocked" },
+  { key: "dns", label: "DNS", hint: "Name resolution; direct mode", cls: "ph-dns" },
   { key: "blocked", label: "PostScope", hint: "Time inside PostScope before the server connection was opened (rules, held requests)", cls: "ph-blocked" },
   { key: "connect", label: "Connect", hint: "TCP connection to the server, including DNS", cls: "ph-connect" },
   { key: "tls", label: "TLS", hint: "TLS handshake with the server", cls: "ph-tls" },

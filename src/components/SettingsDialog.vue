@@ -138,10 +138,20 @@ async function save() {
         </div>
         <template v-if="s.browser.kind === 'chromium'">
           <div class="field inline">
+            <span>{{ t("Connection") }}</span>
+            <select v-model="s.browser.mode">
+              <option value="proxy">{{ t("through the proxy (rules, every browser)") }}</option>
+              <option value="direct">{{ t("direct, without proxy (realistic, observe only)") }}</option>
+            </select>
+          </div>
+          <small class="dim">{{ s.browser.mode === "direct"
+            ? t("The browser connects to the servers itself: QUIC/HTTP3, DNS, connection pooling, retries and timeouts behave like for real users, and no certificate is needed. Recorded through DevTools; the packet simulation (Linux) acts on the browser's own packets. Rules and holding have no effect on it (resending still works, it goes through the proxy). Applies from the next browser start.")
+            : t("All traffic goes through PostScope: rules, holding and resending work, also with Firefox and devices in the LAN. The leg browser → PostScope stays perfect, the browser always speaks HTTP/1.1 or HTTP/2 over TCP to the proxy.") }}</small>
+          <div class="field inline">
             <span>{{ t("DevTools port (throttling, automation)") }}</span>
             <input v-model.number="s.browser.cdp_port" type="number" min="0" max="65535" />
           </div>
-          <small class="dim">{{ t("For \"Network: …\" and automation. 127.0.0.1 only, 0 = off. Applies from the next browser start.") }}</small>
+          <small class="dim">{{ t("For \"Network: …\" and automation (and the recording in direct mode). 127.0.0.1 only, 0 = off. Applies from the next browser start.") }}</small>
         </template>
       </fieldset>
 

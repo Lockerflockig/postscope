@@ -133,9 +133,13 @@ def netem_args(p: dict, outage: bool = False, direction: str = "down") -> list[s
     return a
 
 
+# own_ports: PostScope's own listening ports (proxy, API, DevTools). Connections to them on lo
+# (browser -> proxy, core -> DevTools) are never shaped, even from a process in our cgroup.
 NFT_SCRIPT = f"""table inet {NFT_TABLE} {{
+  set own_ports {{ type inet_service; }}
   chain out {{
     type filter hook output priority mangle; policy accept;
+    oifname "{LO}" tcp dport @own_ports return
     socket cgroupv2 level 1 "{CGROUP}" ct direction original meta mark set {MARK} ct mark set {MARK}
     oifname "{LO}" ct direction reply ct mark {MARK} meta mark set {MARK_REPLY}
   }}
@@ -513,6 +517,70 @@ class LinuxNetem:
         self.host_ips[slot].add(ip)
         self.run(["tc", "-force", "-batch", "-"], "\n".join(self._host_filter_lines(only=(slot, ip))) + "\n", True)
         return True
+
+    # ---------- own ports, processes of the browser ----------
+    def set_own_ports(self, ports: list) -> None:
+        """PostScope's listening ports: never shaped on lo (nft-cgroup only; other modes don't shape lo)."""
+        if self.egress != "nft-cgroup":
+            return
+        valid = sorted({int(p) for p in ports if str(p).isdigit() and 0 < int(p) < 65536})
+        script = f"flush set inet {NFT_TABLE} own_ports\n"
+        if valid:
+            script += f"add element inet {NFT_TABLE} own_ports {{ {', '.join(map(str, valid))} }}\n"
+        self.run(["nft", "-f", "-"], script, False)
+
+    @staticmethod
+    def _parents() -> dict[int, int]:
+        """pid -> parent pid of all processes."""
+        out: dict[int, int] = {}
+        for d in os.listdir("/proc"):
+            if not d.isdigit():
+                continue
+            try:
+                stat = Path(f"/proc/{d}/stat").read_text()
+                out[int(d)] = int(stat.rsplit(")", 1)[1].split()[1])  # field 4, after "(comm)"
+            except (OSError, ValueError, IndexError):
+                continue
+        return out
+
+    def adopt(self, pid: int) -> int:
+        """Move a process started by the core (the browser in direct mode) with all its children
+        into our cgroup, so its traffic is shaped. Only descendants of the core are accepted.
+        Returns how many processes were moved."""
+        if not self.active or self.orig_cgroup is None:
+            return 0
+        parents = self._parents()
+        p, seen = pid, set()
+        while p not in (0, 1, self.pid) and p not in seen:
+            seen.add(p)
+            p = parents.get(p, 0)
+        if p != self.pid or pid == self.pid:
+            raise ValueError(f"process {pid} was not started by PostScope")
+        moved = 0
+        procs = CG_ROOT / CGROUP / "cgroup.procs"
+        for _ in range(3):  # children forked meanwhile by a parent not yet moved
+            children: dict[int, list[int]] = {}
+            for c, par in parents.items():
+                children.setdefault(par, []).append(c)
+            tree, todo = [], [pid]
+            while todo:
+                x = todo.pop()
+                tree.append(x)
+                todo += children.get(x, [])
+            new = 0
+            for x in tree:
+                try:
+                    if self._cgroup_of(x) == "/" + CGROUP:
+                        continue
+                    procs.write_text(str(x))
+                    new += 1
+                except (OSError, RuntimeError):
+                    continue
+            moved += new
+            if not new:
+                break
+            parents = self._parents()
+        return moved
 
     def packet_count(self) -> int | None:
         """Packets that entered the core's netem bands so far (sent + queued + dropped, all devices).

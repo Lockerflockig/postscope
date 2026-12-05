@@ -164,6 +164,7 @@ export function startLive(): void {
       else if (msg.type === "rules") state.rules = msg.rules;
       else if (msg.type === "intercepts") setIntercepts(msg.intercepts);
       else if (msg.type === "throttle") state.throttle = msg.throttle;
+      else if (msg.type === "direct" && state.status) state.status.direct = msg.direct;
       else if (msg.type === "netsim") state.netsim = msg.netsim;
       else if (msg.type === "netsim_values") {
         state.netsim.current = msg.current;

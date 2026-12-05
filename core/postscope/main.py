@@ -19,6 +19,7 @@ from .config import APP_NAME, VERSION, Config, default_data_dir
 from .i18n import set_language
 from .netsim import NetSim
 from .netsim.manager import HostRouting
+from .direct import DirectCapture
 from .intercept import Interceptor
 from .lan import LanGuard
 from .rules import Rules
@@ -45,6 +46,10 @@ class Core:
         self.netsim = NetSim(self.hub.broadcast)
         self.throttle = Throttle(lambda: int(self.config["browser"].get("cdp_port") or 0), self.hub.broadcast)
         self.netsim.on_changed = self._netsim_changed
+        # PostScope's own listening ports are never shaped on lo (browser -> proxy, core -> DevTools)
+        self.netsim.own_ports = lambda: [int(self.config["proxy_port"]), int(self.config["api_port"]),
+                                         int(self.config["browser"].get("cdp_port") or 0)]
+        self.direct_capture = DirectCapture(self.config, self.store, self.hub.broadcast)
         self.rules.stream_limit = self.stream_limit
         self.rules.stream_requests = self.stream_request_limit
         self.rules.on_offline = self.throttle.offline_for
@@ -143,6 +148,7 @@ class Core:
         )
 
         loop = asyncio.get_running_loop()
+        self.direct_capture.start()  # records a browser started in direct mode (DevTools)
         if watch_stdin:
             # Started as Tauri sidecar: exit when the parent closes our stdin
             def watch():

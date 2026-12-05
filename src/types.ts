@@ -43,6 +43,8 @@ export interface BodyView {
 
 /** Phases of one request in ms (core: capture.timings) */
 export interface Timings {
+  queued?: number; // direct mode: waiting in the browser (connection limit, priorities)
+  dns?: number; // direct mode: name resolution
   blocked?: number;
   connect?: number;
   tls?: number;
@@ -110,7 +112,7 @@ export interface Settings {
     graphql: boolean; // group GraphQL requests per operation
     max_body_bytes: number;
   };
-  browser: { kind: "chromium" | "firefox"; path: string; profile_dir: string; extra_args: string; start_url: string; cdp_port: number };
+  browser: { kind: "chromium" | "firefox"; path: string; profile_dir: string; extra_args: string; start_url: string; cdp_port: number; mode: "proxy" | "direct" };
   throttle: { latency_ms: number; down_kbs: number; up_kbs: number; packet_level: boolean };
   // pass bodies through while they arrive (flows with a rule of that phase stay buffered)
   streaming: { responses: boolean; responses_min_kb: number; requests: boolean; requests_min_kb: number };
@@ -136,6 +138,7 @@ export interface Status {
   proxy_error: string | null;
   current_session_id: number;
   capture_enabled: boolean;
+  direct?: { active: boolean; connected: boolean }; // recording of a direct-mode browser via DevTools
   data_dir: string;
   ca_available: boolean;
 }

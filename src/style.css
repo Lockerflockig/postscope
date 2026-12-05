@@ -318,7 +318,7 @@ input.invalid { border-color: var(--err); }
 .tseg { min-width: 2px; }
 .tlegend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; margin-top: 3px; color: var(--dim); }
 .tlegend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
-.ph-blocked { background: #8a8f98; } .ph-connect { background: #e5a54b; } .ph-tls { background: #b48ead; }
+.ph-blocked { background: #8a8f98; } .ph-dns { background: #6fb3b8; } .ph-connect { background: #e5a54b; } .ph-tls { background: #b48ead; }
 .ph-upload { background: #5fb3b3; } .ph-wait { background: #5b9bd5; } .ph-download { background: #7fc97f; }
 .lan-box { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 4px 0 8px; font-size: 12px; }
 .lan-box ol { margin: 6px 0; padding-left: 18px; }

@@ -117,6 +117,7 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
             "upstream_proxy": cfg["upstream_proxy"] or None,
             "current_session_id": store.current_session_id,
             "capture_enabled": cfg["capture"]["enabled"],
+            "direct": core.direct_capture.status(),
             "data_dir": str(core.data_dir),
             "ca_available": ca_pem.exists(),
         }
@@ -672,11 +673,19 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
         return {"chromium": browser.detect("chromium"), "firefox": browser.detect("firefox")}
 
     @app.post("/api/browser/launch")
-    def launch() -> dict:
+    async def launch() -> dict:
         try:
-            return browser.launch(cfg["browser"], core.data_dir, core.confdir, cfg["proxy_port"])
+            info = browser.launch(cfg["browser"], core.data_dir, core.confdir, cfg["proxy_port"])
         except (RuntimeError, OSError) as e:
             raise HTTPException(400, str(e)) from e
+        if info.get("mode") == "direct":
+            # started by the core: in the shaped cgroup already when the simulation runs; make sure
+            # (also remembered for a simulation started later)
+            await core.netsim.adopt_browser(info.get("pid"))
+            core.direct_capture.wake(True, info.get("deferred_url"))
+        else:
+            core.direct_capture.wake(False)  # recorded by the proxy
+        return info
 
     @app.get("/api/ca.pem")
     def ca_pem() -> FileResponse:

@@ -130,13 +130,13 @@ def _firefox_install_cert(profile: Path, ca_pem: Path) -> tuple[bool, str]:
         return False, tr("certutil failed: {err}", err=e)
 
 
-def _spawn(args: list[str]) -> None:
+def _spawn(args: list[str]) -> int:
     kwargs: dict = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
     if IS_WIN:
         kwargs["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
     else:
         kwargs["start_new_session"] = True
-    subprocess.Popen(args, **kwargs)  # noqa: S603 - args built from user's own settings
+    return subprocess.Popen(args, **kwargs).pid  # noqa: S603 - args built from user's own settings
 
 
 def snap_name(exe: str) -> str | None:
@@ -185,6 +185,18 @@ def launch(settings: dict, data_dir: Path, confdir: Path, proxy_port: int) -> di
         info["hint"] = tr("Snap browser detected: the test profile is stored in {path} (snaps can't read hidden folders).", path=profile)
     # DevTools endpoint for network throttling; Chromium binds it to 127.0.0.1
     cdp_port = int(settings.get("cdp_port") or 0)
+    # direct mode: no proxy in between (real QUIC, DNS, connection handling of the browser);
+    # recorded through DevTools, shaped by the packet simulation on the browser's processes
+    direct = settings.get("mode") == "direct"
+    info["mode"] = "direct" if direct else "proxy"
+    if direct and kind == "firefox":
+        raise RuntimeError(tr("Direct mode needs a Chromium browser (it records through DevTools)."))
+    if direct and not cdp_port:
+        raise RuntimeError(tr("Direct mode needs the DevTools port (Settings → Browser)."))
+    if direct and start_url != "about:blank":
+        # opened by the recording once it is attached, so the first page is recorded too
+        info["deferred_url"] = start_url
+        start_url = "about:blank"
 
     if kind == "firefox":
         (profile / "user.js").write_text(_firefox_prefs(proxy_port), encoding="utf-8")
@@ -200,22 +212,28 @@ def launch(settings: dict, data_dir: Path, confdir: Path, proxy_port: int) -> di
             )
         args = [exe, "-profile", str(profile), "-no-remote", *extra, start_url]
     else:
-        args = [
-            exe,
-            f"--user-data-dir={profile}",
+        proxy_args = [] if direct else [
             f"--proxy-server=http://127.0.0.1:{proxy_port}",
             # also proxy localhost / 127.0.0.1 (Chromium bypasses loopback by default)
             "--proxy-bypass-list=<-loopback>",
+        ]
+        args = [
+            exe,
+            f"--user-data-dir={profile}",
+            *proxy_args,
+            # direct mode: DNS through the system resolver, not DNS-over-HTTPS (later DNS faults
+            # work on it; it is also what most users of an app have)
+            *(["--disable-features=DnsOverHttps"] if direct else []),
             "--no-first-run",
             "--no-default-browser-check",
             *([f"--remote-debugging-port={cdp_port}"] if cdp_port else []),
             *extra,
             start_url,
         ]
-        if ca_pem.exists():
+        if ca_pem.exists() and not direct:
             args.insert(2, f"--ignore-certificate-errors-spki-list={spki_hash(ca_pem)}")
             info["cert_installed"] = True
             info["cert_message"] = tr("Certificate accepted in the test profile via SPKI pinning")
-    _spawn(args)
+    info["pid"] = _spawn(args)
     info["args"] = args
     return info

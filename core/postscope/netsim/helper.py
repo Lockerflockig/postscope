@@ -6,6 +6,9 @@ accepts these commands, one JSON object per line:
   {"cmd": "stop"}                      remove everything and exit
   {"cmd": "host_ip", "slot": i, "ip": "..."}  route the core's traffic to/from that address through
                                        the band of host entry i (reply {"ok": bool})
+  {"cmd": "adopt", "pid": n}           move a process the core started (browser in direct mode)
+                                       and its children into the shaped cgroup (reply {"ok", "moved"})
+apply may carry "own_ports": PostScope's listening ports, never shaped on lo.
 It schedules the outages itself and reports {"event": "outage", "active": bool, "seconds": s}.
 With a trace or drift in the profile it changes the qdiscs every step and reports the current
 values at most once a second: {"event": "values", "values": {rate_kbit, rate_up_kbit, latency_ms, loss_pct}}.
@@ -67,6 +70,13 @@ class _DryNetem(LinuxNetem):
 
     def sync_ports(self) -> None:
         pass
+
+    def set_own_ports(self, ports: list) -> None:
+        print("DRY own_ports", sorted(int(p) for p in ports), flush=True)
+
+    def adopt(self, pid: int) -> int:
+        print(f"DRY adopt {pid}", flush=True)
+        return 1
 
     def cleanup(self, quiet: bool = False) -> list[str]:
         print("DRY cleanup", flush=True)
@@ -182,6 +192,12 @@ def helper_main(port: int, token: str, pid: int, dry_run: bool = False) -> int:
                     except Exception as e:  # noqa: BLE001 - invalid address, tc failed
                         send({"ok": False, "error": str(e)})
                     continue
+                if msg.get("cmd") == "adopt":
+                    try:
+                        send({"ok": True, "moved": net.adopt(int(msg.get("pid")))})
+                    except Exception as e:  # noqa: BLE001 - not a child of the core, gone meanwhile
+                        send({"ok": False, "error": str(e)})
+                    continue
                 if msg.get("cmd") == "apply":
                     set_language(msg.get("lang"))
                     try:
@@ -191,6 +207,8 @@ def helper_main(port: int, token: str, pid: int, dry_run: bool = False) -> int:
                             net.apply(profile, outage=outage_end is not None)
                         else:
                             net.setup(profile)
+                        if isinstance(msg.get("own_ports"), list):
+                            net.set_own_ports(msg["own_ports"])
                         dyn, next_dyn, last_values = Dynamics(profile, time.time()), 0.0, None
                         if outage_end is None:
                             next_outage = plan_outage(time.time())

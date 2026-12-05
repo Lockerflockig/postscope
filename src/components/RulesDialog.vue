@@ -168,6 +168,9 @@ function summary(r: Rule): string {
   <div class="modal-bg" @click.self="state.showRules = false">
     <div class="modal wide">
       <h2>{{ t("Rules") }}</h2>
+      <p v-if="state.settings?.browser.mode === 'direct'" class="st-err small-info">
+        {{ t("Direct mode: the test browser bypasses the proxy, so rules don't apply to it (only to Firefox, LAN devices and resends). Switch to \"through the proxy\" in the settings for rules.") }}
+      </p>
       <p class="dim small-info">
         {{ t("Rules apply to all traffic of the test browser, independent of the capture filter, and are applied from top to bottom. Captured requests show ⚑ in the list when a rule applied. WebSocket messages are not affected yet.") }}
       </p>

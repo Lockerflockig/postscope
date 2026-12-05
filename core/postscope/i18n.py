@@ -177,6 +177,12 @@ DE: dict[str, str] = {
     "Already running (recording or replay)": "Läuft bereits (Aufnahme oder Abspielen)",
     "The script has no steps": "Das Skript hat keine Schritte",
     'Test "{name}" – run {r}/{n}': "Test „{name}“ – Lauf {r}/{n}",
+    # ---------- direct mode ----------
+    "Direct mode needs a Chromium browser (it records through DevTools).": "Der Direkt-Modus braucht einen Chromium-Browser (er zeichnet über DevTools auf).",
+    "Direct mode needs the DevTools port (Settings → Browser).": "Der Direkt-Modus braucht den DevTools-Port (Einstellungen → Browser).",
+    "from the browser cache (no network)": "aus dem Browser-Cache (kein Netz)",
+    "answered by the service worker": "vom Service Worker beantwortet",
+    "canceled by the page": "von der Seite abgebrochen",
     # ---------- packet simulation ----------
     "Linux only": "nur Linux",
     "Authorization cancelled or not possible (pkexec)": "Berechtigung abgebrochen oder nicht möglich (pkexec)",

@@ -387,6 +387,14 @@ class Store:
         self.db.commit()
         return self.get_summary(fid)
 
+    def update_request_extra(self, fid: int, headers: list | None = None, http_version: str | None = None) -> None:
+        """Direct mode: the headers actually sent (incl. cookies) and the protocol arrive later."""
+        if headers is not None:
+            self.db.execute("UPDATE flows SET req_headers=? WHERE id=?", (json.dumps(headers), fid))
+        if http_version:
+            self.db.execute("UPDATE flows SET http_version=? WHERE id=?", (http_version, fid))
+        self.db.commit()
+
     def set_timings(self, fid: int, timings: dict | None) -> None:
         if timings:
             self.db.execute("UPDATE flows SET timings=? WHERE id=?", (json.dumps(timings), fid))

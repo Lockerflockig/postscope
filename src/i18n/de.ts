@@ -177,8 +177,6 @@ export const de: Record<string, string> = {
   "Additional start parameters": "Zusätzliche Startparameter",
   "Start page": "Startseite",
   "DevTools port (throttling, automation)": "DevTools-Port (Drosselung, Automation)",
-  'For "Network: …" and automation. 127.0.0.1 only, 0 = off. Applies from the next browser start.':
-    "Für „Netz: …“ und die Automation. Nur 127.0.0.1, 0 = aus. Wirkt ab dem nächsten Browser-Start.",
   "Custom throttling: latency (ms)": "Eigene Drosselung: Latenz (ms)",
   "Network simulation": "Netz-Simulation",
   "Download (kbit/s, 0 = unlimited)": "Download (kbit/s, 0 = unbegrenzt)",
@@ -449,6 +447,28 @@ export const de: Record<string, string> = {
 
   // ---------- cut upload ----------
   "Cut upload": "Upload abbrechen",
+  "For \"Network: …\" and automation (and the recording in direct mode). 127.0.0.1 only, 0 = off. Applies from the next browser start.":
+    "Für „Netz: …“, die Automation und die Aufzeichnung im Direkt-Modus. Nur 127.0.0.1, 0 = aus. Wirkt ab dem nächsten Browser-Start.",
+  "Direct mode: the test browser bypasses the proxy, so rules don't apply to it (only to Firefox, LAN devices and resends). Switch to \"through the proxy\" in the settings for rules.":
+    "Direkt-Modus: Der Testbrowser umgeht den Proxy, Regeln wirken daher nicht auf ihn (nur auf Firefox, LAN-Geräte und erneut gesendete Anfragen). Für Regeln in den Einstellungen „über den Proxy“ wählen.",
+  "through the proxy (rules, every browser)":
+    "über den Proxy (Regeln, jeder Browser)",
+  "direct, without proxy (realistic, observe only)":
+    "direkt, ohne Proxy (realistisch, nur beobachten)",
+  "The browser connects to the servers itself: QUIC/HTTP3, DNS, connection pooling, retries and timeouts behave like for real users, and no certificate is needed. Recorded through DevTools; the packet simulation (Linux) acts on the browser's own packets. Rules and holding have no effect on it (resending still works, it goes through the proxy). Applies from the next browser start.":
+    "Der Browser verbindet sich selbst mit den Servern: QUIC/HTTP3, DNS, Verbindungs-Pooling, Wiederholungen und Timeouts verhalten sich wie bei echten Nutzern, ein Zertifikat ist nicht nötig. Aufgezeichnet über DevTools; die Paketsimulation (Linux) wirkt auf die Pakete des Browsers selbst. Regeln und Anhalten wirken nicht (erneut senden geht weiter, über den Proxy). Wirkt ab dem nächsten Browser-Start.",
+  "All traffic goes through PostScope: rules, holding and resending work, also with Firefox and devices in the LAN. The leg browser → PostScope stays perfect, the browser always speaks HTTP/1.1 or HTTP/2 over TCP to the proxy.":
+    "Der ganze Verkehr läuft durch PostScope: Regeln, Anhalten und erneutes Senden funktionieren, auch mit Firefox und Geräten im LAN. Die Strecke Browser → PostScope bleibt perfekt, der Browser spricht zum Proxy immer HTTP/1.1 oder HTTP/2 über TCP.",
+  "Direct mode: the browser connects without proxy, recorded through DevTools. Rules have no effect on it.":
+    "Direkt-Modus: Der Browser verbindet sich ohne Proxy, aufgezeichnet über DevTools. Regeln wirken nicht auf ihn.",
+  "Direct mode: no browser started in direct mode is connected yet.":
+    "Direkt-Modus: Noch kein im Direkt-Modus gestarteter Browser verbunden.",
+  "direct":
+    "direkt",
+  "Queued":
+    "Warteschlange",
+  "DNS":
+    "DNS",
   "Single hosts":
     "Einzelne Hosts",
   "Host":
@@ -556,6 +576,9 @@ export const de: Record<string, string> = {
   "Time inside PostScope before the server connection was opened (rules, held requests)": "Zeit in PostScope, bevor die Server-Verbindung geöffnet wurde (Regeln, angehaltene Requests)",
   "TCP connection to the server, including DNS": "TCP-Verbindung zum Server, inklusive DNS",
   "TLS handshake with the server": "TLS-Handshake mit dem Server",
+  "Waiting inside the browser before the request could start (connection limit, priorities); direct mode":
+    "Wartezeit im Browser, bevor die Anfrage starten konnte (Verbindungslimit, Prioritäten); Direkt-Modus",
+  "Name resolution; direct mode": "Namensauflösung; Direkt-Modus",
   "Reading the request from the browser": "Request vom Browser lesen",
   "Request sent until the first response byte: server processing + network (rule delays count here too)": "Request gesendet bis zum ersten Antwort-Byte: Serververarbeitung + Netzwerk (Regel-Verzögerungen zählen hier mit)",
   "Receiving the response body": "Response-Body empfangen",
