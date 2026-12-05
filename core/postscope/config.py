@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "PostScope"
-VERSION = "0.2.2"
+VERSION = "0.2.3"
 
 DEFAULTS: dict[str, Any] = {
     "proxy_port": 8080,
