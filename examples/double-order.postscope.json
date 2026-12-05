@@ -12,7 +12,7 @@
       "pattern": "*/order*",
       "phase": "response",
       "action": "drop_response",
-      "params": { "percent": 100, "mode": "kill", "hang_s": 120, "outage_s": 3 },
+      "params": { "percent": 100, "mode": "kill", "hang_s": 120, "outage_s": 3, "outage_mode": "reset" },
       "max_hits": 1
     },
     {

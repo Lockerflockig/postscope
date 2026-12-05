@@ -182,6 +182,20 @@ export const de: Record<string, string> = {
   "Custom throttling: latency (ms)": "Eigene Drosselung: Latenz (ms)",
   "Network simulation": "Netz-Simulation",
   "Browser retry": "Browser-Wiederholung",
+  "0 = only this response.": "0 = nur diese Response.",
+  "0 = only this request.": "0 = nur dieser Request.",
+  "Outage type": "Art des Ausfalls",
+  "dead zone: everything hangs": "Funkloch: alles hängt",
+  "connection errors at once": "sofortige Verbindungsfehler",
+  "New requests fail at once and open WebSockets are cut, like WiFi switched off. The app usually shows its network warning right away.":
+    "Neue Requests schlagen sofort fehl und offene WebSockets werden getrennt, wie bei abgeschaltetem WLAN. Die App zeigt meist sofort ihre Netzwarnung.",
+  "New requests, responses and WebSocket messages hang until the outage is over and then go on, like in a real dead zone. Tests the app's own timeouts and heartbeats.":
+    "Neue Requests, Responses und WebSocket-Nachrichten hängen, bis der Ausfall vorbei ist, und laufen dann weiter, wie in einem echten Funkloch. Testet die eigenen Timeouts und Heartbeats der App.",
+  "Outage affects": "Ausfall betrifft",
+  "this host": "diesen Host",
+  "all hosts (CDN, auth, analytics too)": "alle Hosts (auch CDN, Auth, Analytics)",
+  "silent outage {s} s": "stiller Ausfall {s} s",
+  "(all hosts)": "(alle Hosts)",
   "cut as well: the error reaches the app": "ebenfalls trennen: der Fehler erreicht die App",
   "let it through (like a reset in a real network)": "durchlassen (wie bei einem Reset im echten Netz)",
   "After a cut connection Chromium often sends the request again silently (also a POST, sometimes several times), and the app then sees success. Retries are marked on the request either way.":
@@ -280,8 +294,6 @@ export const de: Record<string, string> = {
   "hang (no response, timeout)": "hängen lassen (keine Antwort, Timeout)",
   "Then disconnect after (s)": "Danach trennen nach (s)",
   "Outage at the same time (s)": "Gleichzeitig Ausfall (s)",
-  '0 = only this response. Otherwise the "network" to the host fails for that long: open WebSockets are cut, new connections fail. That makes the app show its network warning like on a real drop.':
-    "0 = nur diese Antwort. Sonst fällt für diese Zeit das „Netz“ zum Host aus: offene WebSockets werden getrennt, neue Verbindungen scheitern. So zeigt die App ihre Netzwerk-Warnung wie beim echten Abbruch.",
   Truncate: "Kürzen",
   "to a percentage of the length": "auf Prozent der Länge",
   "after bytes": "nach Bytes",
@@ -420,8 +432,6 @@ export const de: Record<string, string> = {
   "Dead zone (s)": "Funkloch (s)",
   "For this long neither the app nor the server get anything; then both connections are cut.":
     "So lange bekommen weder App noch Server etwas; danach werden beide Verbindungen getrennt.",
-  "New connections to the host fail meanwhile, open WebSockets are cut (0 = only this request).":
-    "Neue Verbindungen zum Host scheitern solange, offene WebSockets werden getrennt (0 = nur dieser Request).",
 
   // ---------- upstream proxy ----------
   "Upstream proxy (corporate proxy), empty = direct": "Upstream-Proxy (Firmen-Proxy), leer = direkt",

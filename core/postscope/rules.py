@@ -57,11 +57,11 @@ DEFAULT_PARAMS: dict[str, dict[str, Any]] = {
     "fail": {"percent": 50, "mode": "kill", "status": 503, "retry": "allow"},
     # the server gets and processes the request, its response never reaches the browser:
     # "kill" = connection error right away, "hang" = no answer until hang_s, then disconnect
-    # outage_s > 0: at the same moment the "network" fails for that long: open WebSockets to the
-    # host are cut and new connections to it fail (what makes an app show its network warning)
+    # outage_s > 0: at the same moment the "network" fails for that long (see OUTAGE_DEFAULTS)
     # retry (also block, fail, cut_upload): "allow" = the browser's silent retry goes through,
     # "error" = it is cut as well and the app sees the error
-    "drop_response": {"percent": 100, "mode": "kill", "hang_s": 120, "outage_s": 0, "retry": "error"},
+    "drop_response": {"percent": 100, "mode": "kill", "hang_s": 120, "outage_s": 0, "retry": "error",
+                      "outage_mode": "silent", "outage_scope": "host"},
     # cut the response body after N bytes or to N percent
     "truncate": {"mode": "percent", "value": 50},
     # rewrite headers: one per line, "Name: value" sets (replaces), "-Name" removes
@@ -72,8 +72,18 @@ DEFAULT_PARAMS: dict[str, dict[str, Any]] = {
     "redirect": {"target": "", "keep_host": False},
     # dead zone in the middle of the upload: the server gets the headers and only part of the body
     # (mode percent|bytes, value), then both sides hang for hang_s and are cut; outage_s like drop_response
-    "cut_upload": {"mode": "percent", "value": 50, "hang_s": 15, "outage_s": 15, "retry": "error"},
+    "cut_upload": {"mode": "percent", "value": 50, "hang_s": 15, "outage_s": 15, "retry": "error",
+                   "outage_mode": "silent", "outage_scope": "host"},
 }
+# Simulated outage of drop_response / cut_upload:
+#   outage_mode "silent" = dead zone: new requests, responses and WebSocket messages hang until the
+#                outage is over (then they go on, like TCP after a short dead zone); navigator.onLine stays true
+#   outage_mode "reset"  = connection errors: new requests fail at once, open WebSockets are cut
+#   outage_scope "host" = only the rule's host, "all" = every host (CDN, auth, analytics fail too)
+OUTAGE_MODES = ("silent", "reset")
+OUTAGE_SCOPES = ("host", "all")
+ALL_HOSTS = "*"
+
 # Phase is fixed for most actions
 FIXED_PHASE = {"block": "request", "respond": "request", "fail": "request", "drop_response": "response", "truncate": "response",
                "redirect": "request", "cut_upload": "request"}
@@ -110,6 +120,10 @@ def normalize_rule(data: dict) -> dict:
                 raise ValueError(tr("{name} must be a number", name=k)) from e
     if "retry" in params and params["retry"] not in ("allow", "error"):
         params["retry"] = DEFAULT_PARAMS[action]["retry"]
+    if "outage_mode" in params and params["outage_mode"] not in OUTAGE_MODES:
+        params["outage_mode"] = "silent"
+    if "outage_scope" in params and params["outage_scope"] not in OUTAGE_SCOPES:
+        params["outage_scope"] = "host"
     if action == "redirect":
         target = str(params.get("target") or "").strip()
         sp = urlsplit(target)
@@ -226,6 +240,17 @@ def _request_key(flow: http.HTTPFlow) -> tuple[str, str, str]:
     return req.method, url, hashlib.sha1(req.raw_content or b"").hexdigest()
 
 
+def _outage_text(p: dict) -> str:
+    """Note for the flow that starts an outage ("" = none)."""
+    seconds = max(0.0, float(p.get("outage_s", 0) or 0))
+    if not seconds:
+        return ""
+    where = tr(" for all hosts") if p.get("outage_scope") == "all" else ""
+    if p.get("outage_mode", "reset") == "silent":
+        return tr(", silent outage {s:.0f} s{where} (requests and WebSocket messages hang)", s=seconds, where=where)
+    return tr(", outage {s:.0f} s{where} incl. WebSockets", s=seconds, where=where)
+
+
 def _mark(flow: http.HTTPFlow, rule: dict, detail: str = "") -> None:
     applied = flow.metadata.setdefault("postscope_rules", [])
     applied.append(rule["name"] + (f" ({detail})" if detail else ""))
@@ -266,8 +291,9 @@ class Rules:
         self.config = config
         self.interceptor = interceptor
         self.broadcast = broadcast
-        self.outages: dict[str, float] = {}  # host -> end of the simulated outage (unix time)
-        self.ws_flows: set[http.HTTPFlow] = set()  # open WebSockets (cut during an outage)
+        # host (or ALL_HOSTS) -> (end of the simulated outage as unix time, outage mode)
+        self.outages: dict[str, tuple[float, str]] = {}
+        self.ws_flows: set[http.HTTPFlow] = set()  # open WebSockets (cut or held during an outage)
         self.rules: list[dict] = []
         # requests whose connection a rule cut: key -> (time, flow id, retry policy)
         self._cut: dict[tuple[str, str, str], tuple[float, int | None, str]] = {}
@@ -327,12 +353,9 @@ class Rules:
         n = int(len(body) * min(value, 100) / 100) if p.get("mode", "percent") == "percent" else int(value)
         n = max(0, min(n, len(body)))
         hang = max(0.0, float(p.get("hang_s", 15) or 0))
-        outage = max(0.0, float(p.get("outage_s", 0) or 0))
-        extra = tr(", outage {s:.0f} s incl. WebSockets", s=outage) if outage else ""
         self._fire(flow, rule, tr("upload cut after {n} of {total} B, both sides hang {s:.0f} s{extra}",
-                                  n=n, total=len(body), s=hang, extra=extra))
-        if outage:
-            self._start_outage(_origin_host(flow), outage)
+                                  n=n, total=len(body), s=hang, extra=_outage_text(p)))
+        self._start_outage(flow, p)
         # the browser's request must never reach the server in full: kill in any case
         try:
             server = asyncio.get_running_loop().create_task(send_partial(
@@ -383,16 +406,50 @@ class Rules:
         flow.metadata.setdefault("postscope_rules", []).append(note)
         return policy == "error"
 
-    # ---------- simulated outage (drop_response with outage_s) ----------
-    def _start_outage(self, host: str, seconds: float) -> None:
-        self.outages[host] = max(self.outages.get(host, 0.0), time.time() + seconds)
-        for f in list(self.ws_flows):
-            if f.request.pretty_host == host:
-                _abort_connection(f)  # open WebSockets to this host die with the "network"
+    # ---------- simulated outage (drop_response / cut_upload with outage_s) ----------
+    def _start_outage(self, flow: http.HTTPFlow, p: dict) -> None:
+        seconds = max(0.0, float(p.get("outage_s", 0) or 0))
+        if not seconds:
+            return
+        mode = p.get("outage_mode", "reset")
+        key = ALL_HOSTS if p.get("outage_scope") == "all" else _origin_host(flow)
+        until = time.time() + seconds
+        if until > self.outages.get(key, (0.0, mode))[0]:
+            self.outages[key] = (until, mode)
+        if mode == "reset":
+            for f in list(self.ws_flows):
+                if key == ALL_HOSTS or f.request.pretty_host == key:
+                    _abort_connection(f)  # open WebSockets die with the "network"
+        # silent: open WebSockets stay; their messages are held in websocket_message
 
-    def _outage_left(self, host: str) -> float:
-        left = self.outages.get(host, 0.0) - time.time()
-        return left if left > 0 else 0.0
+    def _outage(self, flow: http.HTTPFlow) -> tuple[float, str]:
+        """(seconds left, mode) of the outage that applies to this flow; (0, "") = none.
+        Of a host and a global outage the one lasting longer counts."""
+        if is_own_api(flow.request, self.config["api_port"]):
+            return 0.0, ""
+        now = time.time()
+        best = (0.0, "")
+        for key in (flow.request.pretty_host, ALL_HOSTS):
+            until, mode = self.outages.get(key, (0.0, ""))
+            if until - now > best[0]:
+                best = (until - now, mode)
+        return best
+
+    async def _wait_silent_outage(self, flow: http.HTTPFlow) -> float:
+        """Hold the flow while a silent outage applies to it (it can be extended meanwhile).
+        Returns the seconds waited."""
+        start = time.time()
+        while True:
+            left, mode = self._outage(flow)
+            if not left or mode != "silent":
+                return time.time() - start
+            await asyncio.sleep(min(left, 0.5))
+
+    async def websocket_message(self, flow: http.HTTPFlow) -> None:
+        # silent outage: the message (and everything after it on this socket, both directions)
+        # arrives only when the dead zone is over, like TCP retransmitting
+        if self._outage(flow)[1] == "silent":
+            await self._wait_silent_outage(flow)
 
     def websocket_start(self, flow: http.HTTPFlow) -> None:
         self.ws_flows.add(flow)
@@ -405,11 +462,14 @@ class Rules:
         if self._browser_retry(flow):
             flow.kill()
             return
-        left = self._outage_left(flow.request.pretty_host)
-        if left:
+        left, mode = self._outage(flow)
+        if left and mode == "reset":
             flow.metadata.setdefault("postscope_rules", []).append(tr("outage simulated ({s:.1f} s left)", s=left))
             self._cut_flow(flow)
             return
+        if left:
+            waited = await self._wait_silent_outage(flow)
+            flow.metadata.setdefault("postscope_rules", []).append(tr("request held by a silent outage for {s:.1f} s", s=waited))
         for rule in self._matching(flow, "request"):
             if not rule["enabled"]:
                 continue  # reached max_hits while an earlier rule of this flow was waiting
@@ -482,6 +542,8 @@ class Rules:
             return
         if any(r["enabled"] for r in self._matching(flow, "response")):
             return  # response rules work on the complete body
+        if self._outage(flow)[1] == "silent":
+            return  # held in the response hook until the dead zone is over
         length = resp.headers.get("content-length")
         if length is not None:
             try:
@@ -497,6 +559,9 @@ class Rules:
     async def response(self, flow: http.HTTPFlow) -> None:
         if flow.response is None or flow.metadata.get("postscope_streamed"):
             return  # a streamed body has already reached the browser
+        if self._outage(flow)[1] == "silent":
+            waited = await self._wait_silent_outage(flow)
+            flow.metadata.setdefault("postscope_rules", []).append(tr("response held by a silent outage for {s:.1f} s", s=waited))
         for rule in self._matching(flow, "response"):
             if not rule["enabled"]:
                 continue
@@ -521,18 +586,15 @@ class Rules:
         elif a == "drop_response":
             if random.uniform(0, 100) >= float(p.get("percent", 100)):
                 return False
-            outage = max(0.0, float(p.get("outage_s", 0) or 0))
-            extra = tr(", outage {s:.0f} s incl. WebSockets", s=outage) if outage else ""
+            extra = _outage_text(p)
             if p.get("mode") == "hang":
                 hang = max(0.0, float(p.get("hang_s", 120)))
                 self._fire(flow, rule, tr("response held back, disconnected after {s:.0f} s{extra}", s=hang, extra=extra))
-                if outage:
-                    self._start_outage(_origin_host(flow), outage)
+                self._start_outage(flow, p)
                 await asyncio.sleep(hang)
             else:
                 self._fire(flow, rule, tr("response dropped, connection cut{extra}", extra=extra))
-                if outage:
-                    self._start_outage(_origin_host(flow), outage)
+                self._start_outage(flow, p)
             self._cut_flow(flow, p.get("retry", "error"))
             return True
         elif a == "headers":

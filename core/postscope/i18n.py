@@ -153,7 +153,12 @@ DE: dict[str, str] = {
     "connection cut": "Verbindung getrennt",
     "response {status}": "Antwort {status}",
     "error {status}": "Fehler {status}",
-    ", outage {s:.0f} s incl. WebSockets": ", Ausfall {s:.0f} s inkl. WebSockets",
+    ", outage {s:.0f} s{where} incl. WebSockets": ", Ausfall {s:.0f} s{where} inkl. WebSockets",
+    ", silent outage {s:.0f} s{where} (requests and WebSocket messages hang)":
+        ", stiller Ausfall {s:.0f} s{where} (Requests und WebSocket-Nachrichten hängen)",
+    " for all hosts": " für alle Hosts",
+    "request held by a silent outage for {s:.1f} s": "Request {s:.1f} s durch stillen Ausfall angehalten",
+    "response held by a silent outage for {s:.1f} s": "Response {s:.1f} s durch stillen Ausfall angehalten",
     "response held back, disconnected after {s:.0f} s{extra}": "Antwort zurückgehalten, nach {s:.0f} s getrennt{extra}",
     "response dropped, connection cut{extra}": "Antwort verworfen, Verbindung getrennt{extra}",
     "{n} of {total} B": "{n} von {total} B",

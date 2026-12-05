@@ -18,7 +18,8 @@
         "percent": 100,
         "mode": "hang",
         "hang_s": 35,
-        "outage_s": 40
+        "outage_s": 40,
+        "outage_mode": "silent"
       },
       "max_hits": 1
     }

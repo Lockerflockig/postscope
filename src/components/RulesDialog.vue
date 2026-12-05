@@ -27,12 +27,12 @@ const DEFAULTS: Record<RuleAction, Rule["params"]> = {
   delay: { ms: 1000, jitter_ms: 0 },
   bandwidth: { kbs: 50 },
   fail: { percent: 50, mode: "kill", status: 503, retry: "allow" },
-  drop_response: { percent: 100, mode: "kill", hang_s: 120, outage_s: 0, retry: "error" },
+  drop_response: { percent: 100, mode: "kill", hang_s: 120, outage_s: 0, retry: "error", outage_mode: "silent", outage_scope: "host" },
   truncate: { mode: "percent", value: 50 },
   headers: { lines: "" },
   replace: { find: "", replace: "", regex: false, target: "body" },
   redirect: { target: "", keep_host: false },
-  cut_upload: { mode: "percent", value: 50, hang_s: 15, outage_s: 15, retry: "error" },
+  cut_upload: { mode: "percent", value: 50, hang_s: 15, outage_s: 15, retry: "error", outage_mode: "silent", outage_scope: "host" },
 };
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
@@ -45,8 +45,16 @@ function newRule() {
 
 function edit(r: Rule) {
   const copy: Rule = JSON.parse(JSON.stringify(r));
+  // rules saved before outage modes existed run with connection errors (core default)
+  if ("outage_s" in copy.params && !("outage_mode" in copy.params)) copy.params.outage_mode = "reset";
   copy.params = { ...DEFAULTS[copy.action], ...copy.params }; // rules saved before a param existed
   editing.value = copy;
+}
+
+function outageSummary(p: Rule["params"]): string {
+  if (!Number(p.outage_s)) return "";
+  const kind = p.outage_mode === "silent" ? t("silent outage {s} s", { s: p.outage_s }) : t("outage {s} s", { s: p.outage_s });
+  return " + " + kind + (p.outage_scope === "all" ? " " + t("(all hosts)") : "");
 }
 
 // actions that cut the connection: Chromium may then silently resend the request, even several times
@@ -126,7 +134,7 @@ function summary(r: Rule): string {
     drop_response:
       (Number(p.percent) < 100 ? `${p.percent} % ` : "") +
       (p.mode === "hang" ? t("response hangs {s} s", { s: p.hang_s }) : t("response dropped")) +
-      (Number(p.outage_s) ? " + " + t("outage {s} s", { s: p.outage_s }) : ""),
+      outageSummary(p),
     truncate: p.mode === "percent" ? t("to {v} %", { v: p.value }) : t("after {v} B", { v: p.value }),
     headers: `${part}: ` + String(p.lines || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean).join(", "),
     replace: `${p.target === "url" ? "URL" : part}: "${p.find}" → "${p.replace}"${p.regex ? " (re)" : ""}`,
@@ -134,7 +142,7 @@ function summary(r: Rule): string {
     cut_upload:
       t("upload cut at {v}", { v: p.mode === "percent" ? `${p.value} %` : `${p.value} B` }) +
       ", " + t("hangs {s} s", { s: p.hang_s }) +
-      (Number(p.outage_s) ? " + " + t("outage {s} s", { s: p.outage_s }) : ""),
+      outageSummary(p),
   };
   const methods = r.methods.length ? r.methods.join(",") : t("all");
   const hits = r.max_hits
@@ -261,7 +269,7 @@ function summary(r: Rule): string {
           <div class="field inline">
             <span>{{ t("Outage at the same time (s)") }}</span><input v-model.number="editing.params.outage_s" type="number" min="0" />
           </div>
-          <small>{{ t("0 = only this response. Otherwise the \"network\" to the host fails for that long: open WebSockets are cut, new connections fail. That makes the app show its network warning like on a real drop.") }}</small>
+          <small>{{ t("0 = only this response.") }}</small>
         </template>
         <template v-else-if="editing.action === 'headers'">
           <div class="field inline">
@@ -313,7 +321,7 @@ function summary(r: Rule): string {
           <div class="field inline">
             <span>{{ t("Outage at the same time (s)") }}</span><input v-model.number="editing.params.outage_s" type="number" min="0" />
           </div>
-          <small>{{ t("New connections to the host fail meanwhile, open WebSockets are cut (0 = only this request).") }}</small>
+          <small>{{ t("0 = only this request.") }}</small>
         </template>
         <template v-else-if="editing.action === 'block'">
           <small>{{ t("The browser sees a connection error.") }}</small>
@@ -326,6 +334,25 @@ function summary(r: Rule): string {
               <option value="bytes">{{ t("after bytes") }}</option>
             </select>
             <input v-model.number="editing.params.value" type="number" min="0" />
+          </div>
+        </template>
+        <template v-if="['drop_response', 'cut_upload'].includes(editing.action) && Number(editing.params.outage_s) > 0">
+          <div class="field inline">
+            <span>{{ t("Outage type") }}</span>
+            <select v-model="editing.params.outage_mode">
+              <option value="silent">{{ t("dead zone: everything hangs") }}</option>
+              <option value="reset">{{ t("connection errors at once") }}</option>
+            </select>
+          </div>
+          <small>{{ editing.params.outage_mode === "reset"
+            ? t("New requests fail at once and open WebSockets are cut, like WiFi switched off. The app usually shows its network warning right away.")
+            : t("New requests, responses and WebSocket messages hang until the outage is over and then go on, like in a real dead zone. Tests the app's own timeouts and heartbeats.") }}</small>
+          <div class="field inline">
+            <span>{{ t("Outage affects") }}</span>
+            <select v-model="editing.params.outage_scope">
+              <option value="host">{{ t("this host") }}</option>
+              <option value="all">{{ t("all hosts (CDN, auth, analytics too)") }}</option>
+            </select>
           </div>
         </template>
         <template v-if="cutsConnection">
