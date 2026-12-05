@@ -45,20 +45,31 @@ class Core:
         self.throttle = Throttle(lambda: int(self.config["browser"].get("cdp_port") or 0), self.hub.broadcast)
         self.netsim.on_changed = self._netsim_changed
         self.rules.stream_limit = self.stream_limit
+        self.rules.stream_requests = self.stream_request_limit
         self.master: DumpMaster | None = None
         self.proxy_running = False
         self.proxy_error: str | None = None
 
     def stream_limit(self) -> int | None:
         """Response size (bytes) above which responses are passed through while they arrive;
-        None = buffer everything. Only while the packet simulation runs (see config "netsim")."""
-        ns = self.config["netsim"]
-        if not self.netsim.running or not ns.get("stream_responses"):
+        None = buffer everything (config "streaming")."""
+        st = self.config["streaming"]
+        if not st.get("responses"):
             return None
         try:
-            return max(0, int(float(ns.get("stream_min_kb") or 0) * 1024))
+            return max(0, int(float(st.get("responses_min_kb") or 0) * 1024))
         except (TypeError, ValueError):
-            return 256 * 1024
+            return 0
+
+    def stream_request_limit(self) -> int | None:
+        """Upload size (bytes) above which uploads are passed through; None = buffer all."""
+        st = self.config["streaming"]
+        if not st.get("requests"):
+            return None
+        try:
+            return max(0, int(float(st.get("requests_min_kb") or 0) * 1024))
+        except (TypeError, ValueError):
+            return 64 * 1024
 
     async def _netsim_changed(self) -> None:
         """The network presets in packet mode end when their netem profile is replaced or stopped

@@ -12,8 +12,8 @@ connection), and the app then sees success. Such a retry is marked on the flow;
 the rule's "retry" param decides whether it may go through ("allow", what a reset in a real
 network does) or is cut as well, so the error reaches the app ("error").
 
-While the packet simulation runs, large responses are streamed (passed through while they
-arrive, see responseheaders) unless a response rule matches: those need the whole body.
+Bodies are streamed (passed through while they arrive, see requestheaders/responseheaders)
+unless a rule of that phase matches: rules need the whole body.
 """
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ from urllib.parse import urlsplit
 from mitmproxy import http
 
 from .capture import match_pattern, is_own_api
+from .lan import is_local_client
 from .config import Config
 from .intercept import Interceptor
 from .store import Store
@@ -302,6 +303,7 @@ class Rules:
         self._tasks: set[asyncio.Task] = set()  # running broadcasts (the loop only keeps weak references)
         # set by the core: response size in bytes above which responses are streamed, None = never
         self.stream_limit: Callable[[], int | None] | None = None
+        self.stream_requests: Callable[[], int | None] | None = None  # upload size limit like stream_limit
         self.reload()
 
     def reload(self) -> None:
@@ -459,6 +461,8 @@ class Rules:
 
     # ---------- hooks ----------
     async def request(self, flow: http.HTTPFlow) -> None:
+        if flow.metadata.get("postscope_streamed_request"):
+            return  # already at the server; the checks ran in requestheaders
         if self._browser_retry(flow):
             flow.kill()
             return
@@ -534,6 +538,36 @@ class Rules:
                 return True
         return False
 
+    def requestheaders(self, flow: http.HTTPFlow) -> None:
+        """Stream the upload to the server instead of buffering it. The request hook (LAN guard,
+        outage, browser retry, request rules, capture) then only runs after the body is through,
+        so everything those may stop stays buffered."""
+        limit = self.stream_requests() if self.stream_requests else None
+        if limit is None or flow.is_replay:
+            return
+        req = flow.request
+        length = req.headers.get("content-length")
+        if length is not None:
+            try:
+                if int(length) <= limit:
+                    return
+            except ValueError:
+                return
+        if req.method in ("GET", "HEAD", "CONNECT", "OPTIONS") or is_own_api(req, self.config["api_port"]):
+            return
+        if not is_local_client(flow.client_conn.peername[0] if flow.client_conn.peername else ""):
+            return  # devices in the LAN: the guard decides in the request hook
+        if self._outage(flow)[0]:
+            return
+        url = flow.metadata.get("postscope_redirected_from") or req.pretty_url
+        now = time.time()
+        if any(k[0] == req.method and k[1] == url and now - v[0] <= RETRY_WINDOW_S for k, v in self._cut.items()):
+            return  # may be a browser retry (decided by the body in the request hook)
+        if any(r["enabled"] for r in self._matching(flow, "request")):
+            return
+        req.stream = True
+        flow.metadata["postscope_streamed_request"] = True
+
     def responseheaders(self, flow: http.HTTPFlow) -> None:
         """Stream the response body to the browser instead of buffering it (packet simulation)."""
         limit = self.stream_limit() if self.stream_limit else None
@@ -554,7 +588,6 @@ class Rules:
         # known size above the limit, or unknown size (chunked, server-sent events)
         resp.stream = True
         flow.metadata["postscope_streamed"] = True
-        flow.metadata.setdefault("postscope_rules", []).append(tr("passed through while loading (packet simulation)"))
 
     async def response(self, flow: http.HTTPFlow) -> None:
         if flow.response is None or flow.metadata.get("postscope_streamed"):

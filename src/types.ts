@@ -112,7 +112,8 @@ export interface Settings {
   };
   browser: { kind: "chromium" | "firefox"; path: string; profile_dir: string; extra_args: string; start_url: string; cdp_port: number };
   throttle: { latency_ms: number; down_kbs: number; up_kbs: number; packet_level: boolean };
-  netsim: { stream_responses: boolean; stream_min_kb: number }; // streaming while the packet simulation runs
+  // pass bodies through while they arrive (flows with a rule of that phase stay buffered)
+  streaming: { responses: boolean; responses_min_kb: number; requests: boolean; requests_min_kb: number };
   intercept_timeout_s: number;
   repeat: { highlight: boolean; ignore_timestamps: boolean; ignore_keys: string[] };
   ui: {

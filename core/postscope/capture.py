@@ -219,6 +219,7 @@ class Capture:
         return self.store.get_summary(fid)
 
     async def response(self, flow: http.HTTPFlow) -> None:
+        await self._late_request(flow)
         fid = flow.metadata.get("postscope_id")
         if fid is None or flow.response is None:
             return
@@ -314,7 +315,19 @@ class Capture:
         )
         await self.broadcast({"type": "flow", "flow": summary})
 
+    async def _late_request(self, flow: http.HTTPFlow) -> None:
+        """A streamed upload reaches the server before the request hook, which never comes if the
+        connection fails meanwhile (or comes after an early response): record the request now."""
+        if flow.metadata.get("postscope_id") is None and flow.metadata.get("postscope_streamed_request"):
+            await self.request(flow)
+
     async def error(self, flow: http.HTTPFlow) -> None:
+        if flow.metadata.get("postscope_id") is None and flow.metadata.get("postscope_streamed_request"):
+            await self._late_request(flow)  # stores the error as well
+            fid = flow.metadata.get("postscope_id")
+            if fid is not None:
+                self.store.set_timings(fid, self._timings(flow))
+            return
         fid = flow.metadata.get("postscope_id")
         if fid is None or flow.error is None:
             return

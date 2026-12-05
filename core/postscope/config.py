@@ -51,10 +51,13 @@ DEFAULTS: dict[str, Any] = {
     # packet_level (Linux): the presets become packet simulation profiles (tc netem) instead of
     # Chromium throttling via CDP. Works with every browser; asks for the root password once.
     "throttle": {"latency_ms": 300, "down_kbs": 100, "up_kbs": 50, "packet_level": False},
-    # Packet simulation (Linux): while it runs, responses larger than stream_min_kb (and those of
-    # unknown length) are passed through while they arrive instead of being buffered, so the
-    # browser sees the slow/lossy server connection. Responses matched by a response rule stay buffered.
-    "netsim": {"stream_responses": True, "stream_min_kb": 256},
+    # Pass bodies through while they arrive instead of buffering them (mitmproxy buffers by default):
+    # the browser loads progressively, server-sent events arrive live, uploads reach the server
+    # piece by piece. Flows matched by a rule of that phase stay buffered (rules need the whole body).
+    # *_min_kb: only bodies above this size (or of unknown length); 0 = all. Small uploads stay
+    # buffered: they go out in one piece anyway, and the capture keeps their body even if the
+    # server can't be reached (a streamed body is only stored once it went through completely)
+    "streaming": {"responses": True, "responses_min_kb": 0, "requests": True, "requests_min_kb": 64},
     # Repeated requests: same endpoint + same body/query as the previous request
     "repeat": {
         "highlight": True,

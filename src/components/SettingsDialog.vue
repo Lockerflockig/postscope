@@ -161,12 +161,17 @@ async function save() {
         <small class="dim">{{ state.netsim.available
           ? t("\"Network: …\" in the top bar then runs via tc netem instead of DevTools: works with every browser and acts on real packets (loss, TCP slow start). Asks for the root password once. Custom: one rate for both directions (download value).")
           : t("Not available: {what}", { what: state.netsim.missing.join(", ") }) }}</small>
-        <label class="check"><input v-model="s.netsim.stream_responses" type="checkbox" /> {{ t("Pass large responses through while loading (packet simulation)") }}</label>
-        <div v-if="s.netsim.stream_responses" class="field inline">
+        <label class="check"><input v-model="s.streaming.responses" type="checkbox" /> {{ t("Pass responses through while loading") }}</label>
+        <div v-if="s.streaming.responses" class="field inline">
           <span>{{ t("From size (KB, 0 = all)") }}</span>
-          <input v-model.number="s.netsim.stream_min_kb" type="number" min="0" />
+          <input v-model.number="s.streaming.responses_min_kb" type="number" min="0" />
         </div>
-        <small class="dim">{{ t("Otherwise PostScope receives each response completely before passing it on, and the browser gets it in one piece. Responses with a response rule stay buffered.") }}</small>
+        <label class="check"><input v-model="s.streaming.requests" type="checkbox" /> {{ t("Pass uploads through while sending") }}</label>
+        <div v-if="s.streaming.requests" class="field inline">
+          <span>{{ t("From size (KB, 0 = all)") }}</span>
+          <input v-model.number="s.streaming.requests_min_kb" type="number" min="0" />
+        </div>
+        <small class="dim">{{ t("Otherwise PostScope receives each body completely before passing it on: the browser gets responses in one piece (server-sent events only at the end), the server gets uploads in one piece. Requests and responses with a rule of that phase stay buffered.") }}</small>
       </fieldset>
 
       <fieldset>

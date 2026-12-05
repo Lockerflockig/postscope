@@ -204,10 +204,11 @@ export const de: Record<string, string> = {
   "Network presets as packet simulation (Linux)": "Netz-Vorlagen als Paket-Simulation (Linux)",
   "\"Network: …\" in the top bar then runs via tc netem instead of DevTools: works with every browser and acts on real packets (loss, TCP slow start). Asks for the root password once. Custom: one rate for both directions (download value).":
     "„Netz: …“ in der Leiste läuft dann über tc netem statt DevTools: funktioniert mit jedem Browser und wirkt auf echte Pakete (Verlust, TCP-Slow-Start). Fragt einmal nach dem Root-Passwort. Eigene: eine Rate für beide Richtungen (Download-Wert).",
-  "Pass large responses through while loading (packet simulation)": "Große Antworten beim Laden durchreichen (Paket-Simulation)",
   "From size (KB, 0 = all)": "Ab Größe (KB, 0 = alle)",
-  "Otherwise PostScope receives each response completely before passing it on, and the browser gets it in one piece. Responses with a response rule stay buffered.":
-    "Sonst empfängt PostScope jede Antwort vollständig, bevor es sie weitergibt, und der Browser bekommt sie in einem Stück. Antworten mit einer Response-Regel bleiben gepuffert.",
+  "Pass responses through while loading": "Antworten beim Laden durchreichen",
+  "Pass uploads through while sending": "Uploads beim Senden durchreichen",
+  "Otherwise PostScope receives each body completely before passing it on: the browser gets responses in one piece (server-sent events only at the end), the server gets uploads in one piece. Requests and responses with a rule of that phase stay buffered.":
+    "Sonst empfängt PostScope jeden Body vollständig, bevor es ihn weitergibt: Der Browser bekommt Antworten in einem Stück (Server-Sent Events erst am Ende), der Server Uploads in einem Stück. Requests und Responses mit einer Regel dieser Phase bleiben gepuffert.",
   "Download / upload (KB/s, 0 = unlimited)": "Download / Upload (KB/s, 0 = unbegrenzt)",
   Network: "Netzwerk",
   "Proxy port": "Proxy-Port",
