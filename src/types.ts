@@ -272,11 +272,24 @@ export interface NetSimProfile {
   burst_len: number;
   dup_pct: number;
   reorder_pct: number;
-  rate_kbit: number; // per direction, 0 = unlimited
+  rate_kbit: number; // download, 0 = unlimited
+  rate_up_kbit: number; // upload, 0 = unlimited
+  keep_order: boolean; // jitter without reordering
+  slot_ms: number; // packets leave in bursts (Wi-Fi/LTE), 0 = off
+  buffer_ms: number; // queue size as time at the rate, 0 = unlimited
+  vary_pct: number; // drift of bandwidth and latency (random walk, +- %)
+  vary_every_s: number;
+  trace: NetSimTrace | null; // recorded network trace, replayed in a loop
   outage_every_min_s: number;
   outage_every_max_s: number;
   outage_min_s: number;
   outage_max_s: number;
+}
+
+/** points: [down_kbit, up_kbit, rtt_ms, loss_pct], -1 = keep the profile value */
+export interface NetSimTrace {
+  step_ms: number;
+  points: number[][];
 }
 
 export interface NetSimStatus {
@@ -289,6 +302,7 @@ export interface NetSimStatus {
   interfaces: string[];
   mode: string;
   outage_left_s: number;
+  current: { rate_kbit: number; rate_up_kbit: number; latency_ms: number; loss_pct: number } | null; // trace/drift now
   error: string | null;
   presets: Record<string, Partial<NetSimProfile>>;
 }

@@ -46,7 +46,7 @@ export const state = reactive({
   sequence: { items: [], index: -1, running: false, busy: false, use_settings: false, auto: null, sessions: {}, notes: {}, error: null } as SequenceStatus,
   resendId: null as number | null, // flow shown in the "Edit and resend" dialog
   netsim: { available: false, missing: [], running: false, starting: false, profile: null, draft: null, interfaces: [], mode: "",
-    outage_left_s: 0, error: null, presets: {} } as NetSimStatus,
+    outage_left_s: 0, current: null, error: null, presets: {} } as NetSimStatus,
   automation: { mode: "idle", script_id: null, progress: null, error: null } as AutomationStatus,
   scripts: [] as TestScript[],
   runFinished: 0, // bumps when a test run ends -> panel reloads results
@@ -165,6 +165,7 @@ export function startLive(): void {
       else if (msg.type === "intercepts") setIntercepts(msg.intercepts);
       else if (msg.type === "throttle") state.throttle = msg.throttle;
       else if (msg.type === "netsim") state.netsim = msg.netsim;
+      else if (msg.type === "netsim_values") state.netsim.current = msg.current;
       else if (msg.type === "sequence") state.sequence = msg.sequence;
       else if (msg.type === "automation") {
         state.automation = msg.automation;

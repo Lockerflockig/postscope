@@ -92,7 +92,7 @@ const packetMode = computed(() => !!state.settings?.throttle.packet_level && sta
 const customLabel = computed(() => {
   const c = state.settings?.throttle;
   if (!c) return "";
-  return packetMode.value ? `${c.latency_ms} ms, ⇅${c.down_kbs || "∞"} KB/s` : `${c.latency_ms} ms, ↓${c.down_kbs || "∞"} ↑${c.up_kbs || "∞"} KB/s`;
+  return `${c.latency_ms} ms, ↓${c.down_kbs || "∞"} ↑${c.up_kbs || "∞"} KB/s`;
 });
 const throttleTitle = computed(() => {
   const s = state.throttle;

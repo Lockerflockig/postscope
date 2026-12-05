@@ -9,7 +9,8 @@ Selecting the core's packets (first method that works on this kernel wins):
     1. "connmark": act_connmark restores the connection mark set by method 1 (exact)
     2. "ports":    tc flower filters on the core's local TCP ports
 For the cgroup methods the core is moved into its own cgroup v2 group (postscope-netem).
-Latency/jitter are split over both directions (profile values are round-trip).
+Latency/jitter are split over both directions (profile values are round-trip); the interfaces'
+netem shapes the upload (rate_up_kbit), the ifb device's the download (rate_kbit).
 
 Existing qdiscs: only the kernel's default root qdiscs (pfifo_fast, fq_codel, mq, noqueue, ...)
 are replaced; they come back by themselves when ours is deleted. Any other root or ingress
@@ -21,6 +22,7 @@ it also runs at start (leftovers after a crash).
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 from pathlib import Path
@@ -60,9 +62,27 @@ def _fmt(v: float) -> str:
     return f"{v:.3f}".rstrip("0").rstrip(".") or "0"
 
 
-def netem_args(p: dict, outage: bool = False) -> list[str]:
-    """netem parameters for ONE direction (profile values are round-trip)."""
-    a: list[str] = ["limit", "100000"]
+MTU = 1500
+UNLIMITED_PACKETS = 100000
+# a rate this high never limits but makes netem queue packets in order (see keep_order)
+ORDER_RATE = "10gbit"
+
+
+def queue_limit(p: dict, rate_kbit: float) -> int:
+    """netem queue size in packets: the packets on their way (one-way delay + jitter) plus
+    buffer_ms worth of data at the rate, like the buffer in front of a real bottleneck link.
+    Too many packets for it are dropped (that, and the queueing delay, is bufferbloat)."""
+    if rate_kbit <= 0 or p.get("buffer_ms", 0) <= 0:
+        return UNLIMITED_PACKETS
+    bytes_per_s = rate_kbit * 1000 / 8
+    seconds = (p["latency_ms"] + p["jitter_ms"]) / 2000 + p.get("slot_ms", 0) / 1000 + p["buffer_ms"] / 1000
+    return max(10, math.ceil(bytes_per_s * seconds / MTU) + 4)
+
+
+def netem_args(p: dict, outage: bool = False, direction: str = "down") -> list[str]:
+    """netem parameters for ONE direction ("up" = interfaces, "down" = ifb; profile values are round-trip)."""
+    rate = p.get("rate_up_kbit", p["rate_kbit"]) if direction == "up" else p["rate_kbit"]
+    a: list[str] = ["limit", str(queue_limit(p, rate))]
     delay = p["latency_ms"] / 2
     jitter = p["jitter_ms"] / 2
     if delay > 0 or jitter > 0:
@@ -85,8 +105,13 @@ def netem_args(p: dict, outage: bool = False) -> list[str]:
         a += ["duplicate", f"{_fmt(p['dup_pct'])}%"]
     if p["reorder_pct"] > 0 and delay > 0:
         a += ["reorder", f"{_fmt(p['reorder_pct'])}%", "50%"]
-    if p["rate_kbit"] > 0:
-        a += ["rate", f"{int(p['rate_kbit'])}kbit"]
+    if rate > 0:
+        a += ["rate", f"{int(rate)}kbit"]
+    elif jitter > 0 and p.get("keep_order", True):
+        # with a rate netem never sends a packet before the previous one: jitter without reordering
+        a += ["rate", ORDER_RATE]
+    if p.get("slot_ms", 0) > 0:
+        a += ["slot", f"{_fmt(p['slot_ms'] / 2)}ms", f"{_fmt(p['slot_ms'])}ms"]
     return a
 
 
@@ -258,7 +283,8 @@ class LinuxNetem:
             self.run(["ip", "link", "set", IFB, "up"], None, True)
             for dev in [*self.ifaces, IFB]:
                 self.run(["tc", "qdisc", "add", "dev", dev, "root", "handle", "1:", "prio", "bands", "4", "priomap", *PRIOMAP], None, True)
-                self.run(["tc", "qdisc", "add", "dev", dev, "parent", "1:4", "handle", "40:", "netem", *netem_args(profile)], None, True)
+                self.run(["tc", "qdisc", "add", "dev", dev, "parent", "1:4", "handle", "40:", "netem",
+                          *netem_args(profile, direction="down" if dev == IFB else "up")], None, True)
                 # other traffic keeps fair queuing / AQM like with the default qdisc (optional)
                 for band in ("1", "2", "3"):
                     self.run(["tc", "qdisc", "add", "dev", dev, "parent", f"1:{band}", "handle", f"{band}0:", "fq_codel"], None, False)
@@ -350,9 +376,12 @@ class LinuxNetem:
 
     # ---------- changes / teardown ----------
     def apply(self, profile: dict, outage: bool = False) -> None:
-        for dev in [*self.ifaces, IFB]:
-            self.run(["tc", "qdisc", "change", "dev", dev, "parent", "1:4", "handle", "40:", "netem",
-                      *netem_args(profile, outage)], None, True)
+        """Change the running netem qdiscs (one tc process for all devices: called up to 10x/s
+        while a trace or drift runs)."""
+        lines = [" ".join(["qdisc", "change", "dev", dev, "parent", "1:4", "handle", "40:", "netem",
+                           *netem_args(profile, outage, "down" if dev == IFB else "up")])
+                 for dev in [*self.ifaces, IFB]]
+        self.run(["tc", "-batch", "-"], "\n".join(lines) + "\n", True)
 
     def _remove_iptables(self) -> None:
         for ipt in ("iptables", "ip6tables"):

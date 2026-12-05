@@ -44,6 +44,7 @@ class NetSim:
         self.interfaces: list[str] = []
         self.mode = ""  # how packets are selected, e.g. "out: nft-cgroup, in: connmark"
         self.outage_until: float | None = None
+        self.current: dict | None = None  # values right now while a trace/drift runs
         self.error: str | None = None
         self._proc: asyncio.subprocess.Process | None = None
         self._writer: asyncio.StreamWriter | None = None
@@ -69,6 +70,7 @@ class NetSim:
             "draft": self.draft,
             "interfaces": self.interfaces,
             "mode": self.mode,
+            "current": self.current,
             "outage_left_s": round(self.outage_until - time.time(), 1) if self.outage_until and self.outage_until > time.time() else 0,
             "error": self.error,
             "presets": PRESETS,
@@ -166,6 +168,11 @@ class NetSim:
             if msg.get("event") == "outage":
                 self.outage_until = time.time() + msg.get("seconds", 0) if msg.get("active") else None
                 await self.changed()
+            elif msg.get("event") == "values":
+                # small message of its own: the full status can carry a long trace
+                self.current = msg.get("values")
+                if self.broadcast:
+                    await self.broadcast({"type": "netsim_values", "current": self.current})
             elif msg.get("event") == "stopped":
                 if msg.get("errors"):
                     self.error = "; ".join(msg["errors"])[:500]
@@ -173,6 +180,7 @@ class NetSim:
                 await self._replies.put(msg)
         # helper gone
         self.running = False
+        self.current = None
         self.outage_until = None
         self._writer = None
         await self.changed()
@@ -201,6 +209,7 @@ class NetSim:
                     raise
                 finally:
                     self.starting = False
+            self.current = None
             reply = await self._send({"cmd": "apply", "profile": prof, "lang": language()})
             if not reply.get("ok"):
                 self.error = reply.get("error")
@@ -235,3 +244,4 @@ class NetSim:
         self._writer = None
         self.running = False
         self.outage_until = None
+        self.current = None

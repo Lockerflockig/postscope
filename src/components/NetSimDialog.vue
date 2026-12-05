@@ -7,6 +7,7 @@ import type { NetSimProfile, NetSimStatus } from "../types";
 
 const EMPTY: NetSimProfile = {
   latency_ms: 0, jitter_ms: 0, loss_pct: 0, burst: false, burst_len: 3, dup_pct: 0, reorder_pct: 0, rate_kbit: 0,
+  rate_up_kbit: 0, keep_order: true, slot_ms: 0, buffer_ms: 1000, vary_pct: 0, vary_every_s: 1, trace: null,
   outage_every_min_s: 0, outage_every_max_s: 0, outage_min_s: 0, outage_max_s: 0,
 };
 const PRESET_LABELS: Record<string, string> = {
@@ -16,7 +17,9 @@ const PRESET_LABELS: Record<string, string> = {
   wifi_busy: "Busy Wi-Fi",
 };
 
-const p = reactive<NetSimProfile>({ ...EMPTY, ...(state.netsim.draft ?? state.netsim.profile ?? state.netsim.presets.mobile_weak ?? {}) });
+const initial: Partial<NetSimProfile> = state.netsim.draft ?? state.netsim.profile ?? state.netsim.presets.mobile_weak ?? {};
+// profiles from before separate rates: upload = download
+const p = reactive<NetSimProfile>({ ...EMPTY, rate_up_kbit: initial.rate_kbit ?? 0, ...initial });
 const busy = ref(false);
 const now = ref(Date.now());
 const timer = setInterval(() => (now.value = Date.now()), 500);
@@ -24,8 +27,93 @@ onBeforeUnmount(() => clearInterval(timer));
 const outageText = computed(() => (state.netsim.outage_left_s > 0 ? t("Outage active ({s} s)", { s: state.netsim.outage_left_s }) : ""));
 
 function preset(name: string) {
-  Object.assign(p, EMPTY, state.netsim.presets[name] ?? {});
+  const pr = state.netsim.presets[name] ?? {};
+  Object.assign(p, EMPTY, { rate_up_kbit: pr.rate_kbit ?? 0 }, pr);
 }
+
+// ---------- recorded traces ----------
+// CSV: one line per step "down_kbit, up_kbit, rtt_ms, loss_pct" (empty = keep the profile value).
+// Mahimahi (cellular traces of the Mahimahi project): one line per delivery opportunity of a
+// 1500-byte packet, as milliseconds since the start; converted into kbit/s per step.
+const traceStep = ref(p.trace?.step_ms ?? 100);
+const traceRaw = reactive<{ down: string; up: string; name: string }>({ down: "", up: "", name: "" });
+const traceError = ref("");
+
+function isMahimahi(lines: string[]): boolean {
+  let last = -1;
+  for (const l of lines) {
+    if (!/^\d+$/.test(l)) return false;
+    const v = Number(l);
+    if (v < last) return false;
+    last = v;
+  }
+  return lines.length > 0;
+}
+
+function mahimahiRates(lines: string[], step: number): number[] {
+  const counts: number[] = [];
+  for (const l of lines) {
+    const i = Math.floor(Number(l) / step);
+    counts[i] = (counts[i] ?? 0) + 1;
+  }
+  return Array.from(counts, (c) => Math.round(((c ?? 0) * 1500 * 8) / step)); // bits per ms = kbit/s
+}
+
+function buildTrace() {
+  traceError.value = "";
+  const step = Math.min(10000, Math.max(50, Number(traceStep.value) || 100));
+  const lines = (text: string) => text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+  const down = lines(traceRaw.down);
+  if (!down.length) return;
+  let points: number[][];
+  if (isMahimahi(down)) {
+    const d = mahimahiRates(down, step);
+    const upLines = lines(traceRaw.up);
+    const u = upLines.length && isMahimahi(upLines) ? mahimahiRates(upLines, step) : [];
+    const n = Math.max(d.length, u.length);
+    points = Array.from({ length: n }, (_, i) => [d[i] ?? 0, u.length ? u[i] ?? 0 : -1, -1, -1]);
+  } else {
+    points = [];
+    for (const l of down) {
+      const cols = l.split(/[,;\t ]+/);
+      if (cols[0] !== "" && isNaN(Number(cols[0]))) continue; // header
+      points.push([0, 1, 2, 3].map((i) => (cols[i] === undefined || cols[i] === "" || isNaN(Number(cols[i])) ? -1 : Number(cols[i]))));
+    }
+  }
+  if (!points.length) {
+    traceError.value = t("No usable lines in the file.");
+    return;
+  }
+  if (points.length > 36000) {
+    points = points.slice(0, 36000);
+    traceError.value = t("Only the first 36000 steps are used.");
+  }
+  p.trace = { step_ms: step, points };
+}
+
+async function loadTrace(ev: Event, which: "down" | "up") {
+  const f = (ev.target as HTMLInputElement).files?.[0];
+  if (!f) return;
+  if (f.size > 20 * 1024 * 1024) {
+    traceError.value = t("File too large (max. 20 MB).");
+    return;
+  }
+  traceRaw[which] = await f.text();
+  if (which === "down") traceRaw.name = f.name;
+  buildTrace();
+}
+
+function clearTrace() {
+  p.trace = null;
+  traceRaw.down = traceRaw.up = traceRaw.name = "";
+  traceError.value = "";
+}
+
+const traceInfo = computed(() => {
+  const tr = p.trace;
+  if (!tr) return "";
+  return t("{n} steps of {ms} ms = {s} s, repeated", { n: tr.points.length, ms: tr.step_ms, s: Math.round((tr.points.length * tr.step_ms) / 1000) });
+});
 
 async function start() {
   busy.value = true;
@@ -66,7 +154,33 @@ async function stop() {
           <div class="au-cfg">
             <label>{{ t("Latency, round trip (ms)") }} <input v-model.number="p.latency_ms" type="number" min="0" /></label>
             <label>{{ t("Jitter ± (ms)") }} <input v-model.number="p.jitter_ms" type="number" min="0" /></label>
-            <label>{{ t("Bandwidth per direction (kbit/s, 0 = unlimited)") }} <input v-model.number="p.rate_kbit" type="number" min="0" /></label>
+            <label>{{ t("Download (kbit/s, 0 = unlimited)") }} <input v-model.number="p.rate_kbit" type="number" min="0" /></label>
+            <label>{{ t("Upload (kbit/s, 0 = unlimited)") }} <input v-model.number="p.rate_up_kbit" type="number" min="0" /></label>
+            <label>{{ t("Buffer (ms of data, 0 = unlimited)") }} <input v-model.number="p.buffer_ms" type="number" min="0" /></label>
+            <label>{{ t("Bursts every (ms, 0 = off)") }} <input v-model.number="p.slot_ms" type="number" min="0" /></label>
+          </div>
+          <label class="check"><input v-model="p.keep_order" type="checkbox" /> {{ t("Jitter keeps the packet order (like a real link)") }}</label>
+          <small class="dim">{{ t("Buffer: queue in front of the bottleneck, as time at the bandwidth; full = packets are dropped, otherwise the delay grows (bufferbloat). Bursts: packets leave in groups like on Wi-Fi/LTE.") }}</small>
+        </fieldset>
+        <fieldset>
+          <legend>{{ t("Changes over time") }}</legend>
+          <div class="au-cfg">
+            <label>{{ t("Drift of bandwidth and latency (± %)") }} <input v-model.number="p.vary_pct" type="number" min="0" max="90" /></label>
+            <label>{{ t("New values every (s)") }} <input v-model.number="p.vary_every_s" type="number" min="0.1" step="0.1" :disabled="!p.vary_pct" /></label>
+          </div>
+          <div class="au-cfg">
+            <label>{{ t("Trace (CSV or Mahimahi download)") }} <input type="file" accept=".csv,.txt,.down,.up,*" @change="loadTrace($event, 'down')" /></label>
+            <label>{{ t("Mahimahi upload (optional)") }} <input type="file" :disabled="!traceRaw.down" @change="loadTrace($event, 'up')" /></label>
+            <label>{{ t("Step (ms)") }} <input v-model.number="traceStep" type="number" min="50" max="10000" @change="buildTrace" /></label>
+          </div>
+          <div v-if="p.trace" class="au-bar">
+            <span class="badge chg">{{ traceRaw.name || t("Trace") }} · {{ traceInfo }}</span>
+            <button class="small" @click="clearTrace">{{ t("Remove trace") }}</button>
+          </div>
+          <span v-if="traceError" class="st-err small-info">{{ traceError }}</span>
+          <small class="dim">{{ t("CSV: one line per step \"download kbit/s, upload kbit/s, round trip ms, loss %\" (empty = profile value). Mahimahi: cellular traces with one line per packet opportunity. The trace runs in a loop; drift applies on top of it.") }}</small>
+          <div v-if="state.netsim.running && state.netsim.current" class="au-bar">
+            <span class="badge">{{ t("Now") }}: ↓{{ state.netsim.current.rate_kbit || "∞" }} ↑{{ state.netsim.current.rate_up_kbit || "∞" }} kbit/s · {{ state.netsim.current.latency_ms }} ms · {{ state.netsim.current.loss_pct }} %</span>
           </div>
         </fieldset>
         <fieldset>

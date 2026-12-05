@@ -5,12 +5,15 @@ accepts these commands, one JSON object per line:
   {"cmd": "apply", "profile": {...}}   set up or change the simulation
   {"cmd": "stop"}                      remove everything and exit
 It schedules the outages itself and reports {"event": "outage", "active": bool, "seconds": s}.
+With a trace or drift in the profile it changes the qdiscs every step and reports the current
+values at most once a second: {"event": "values", "values": {rate_kbit, rate_up_kbit, latency_ms, loss_pct}}.
 When the connection to the core closes (PostScope quit or crashed) it cleans up and exits.
 --dry-run prints the commands instead of running them (tests without root).
 """
 from __future__ import annotations
 
 import json
+import logging
 import random
 import select
 import signal
@@ -21,7 +24,10 @@ import time
 
 from ..i18n import set_language
 from .linux import LinuxNetem, default_runner
-from .profile import has_outages, normalize
+from .profile import Dynamics, has_outages, normalize
+
+log = logging.getLogger("postscope.netsim.helper")
+REPORT_EVERY_S = 1.0
 
 
 def _dry_runner(cmd, stdin=None, check=True):
@@ -64,6 +70,10 @@ def helper_main(port: int, token: str, pid: int, dry_run: bool = False) -> int:
     send({"hello": token})
     net = _DryNetem(pid, _dry_runner) if dry_run else LinuxNetem(pid, default_runner)
     profile: dict | None = None
+    dyn: Dynamics | None = None
+    next_dyn = 0.0
+    last_values: dict | None = None
+    next_report = 0.0
     next_outage: float | None = None
     outage_end: float | None = None
     stop = False
@@ -80,14 +90,32 @@ def helper_main(port: int, token: str, pid: int, dry_run: bool = False) -> int:
             return None
         return now + random.uniform(profile["outage_every_min_s"], profile["outage_every_max_s"])
 
+    def current(now: float) -> dict | None:
+        return dyn.current(now) if dyn and dyn.active else profile
+
     buf = ""
     try:
         while not stop:
             now = time.time()
+            # ---- trace replay / drift ----
+            if dyn and dyn.active and outage_end is None and now >= next_dyn:
+                next_dyn = now + dyn.interval()
+                eff = dyn.current(now)
+                values = {k: eff[k] for k in ("rate_kbit", "rate_up_kbit", "latency_ms", "loss_pct")}
+                if values != last_values:
+                    try:
+                        net.apply(eff)
+                        last_values = values
+                    except Exception as e:  # noqa: BLE001 - keep the simulation, stop changing it
+                        log.warning("netem change failed, trace/drift stopped: %s", e)
+                        dyn = None
+                if last_values and now >= next_report:
+                    next_report = now + REPORT_EVERY_S
+                    send({"event": "values", "values": last_values})
             # ---- outages ----
             if outage_end is not None and now >= outage_end:
                 outage_end = None
-                net.apply(profile)
+                net.apply(current(now))
                 send({"event": "outage", "active": False})
                 next_outage = plan_outage(now)
             elif outage_end is None and next_outage is not None and now >= next_outage and profile:
@@ -124,6 +152,7 @@ def helper_main(port: int, token: str, pid: int, dry_run: bool = False) -> int:
                             net.apply(profile, outage=outage_end is not None)
                         else:
                             net.setup(profile)
+                        dyn, next_dyn, last_values = Dynamics(profile, time.time()), 0.0, None
                         if outage_end is None:
                             next_outage = plan_outage(time.time())
                         send({"ok": True, "interfaces": net.ifaces, "mode": net.mode})
