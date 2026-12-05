@@ -24,7 +24,7 @@ fail() { printf '\033[31mFEHLER: %s\033[0m\n' "$1"; exit 1; }
 # ---------- tool checks ----------
 step "Prüfe Werkzeuge"
 PY=""
-for c in python3.13 python3.12 python3 python; do
+for c in python3.14 python3.13 python3.12 python3 python; do
   if command -v "$c" >/dev/null && "$c" -c 'import sys; sys.exit(0 if sys.version_info >= (3,12) else 1)' 2>/dev/null; then
     PY="$c"; break
   fi
@@ -65,6 +65,7 @@ SIDECAR="src-tauri/binaries/postscope-core-$TRIPLE"
 if [[ $SKIP_CORE -eq 0 ]]; then
   step "Baue Kern (Python-venv + PyInstaller)"
   [[ -x core/.venv/bin/python ]] || "$PY" -m venv core/.venv
+  core/.venv/bin/python core/pycheck.py
   core/.venv/bin/python -m pip install --upgrade pip --quiet
   core/.venv/bin/python -m pip install -r core/requirements.txt --quiet
   (cd core && .venv/bin/pyinstaller --noconfirm --clean --distpath dist --workpath build postscope-core.spec)

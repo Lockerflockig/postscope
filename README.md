@@ -42,7 +42,7 @@ The UI is in English; German can be switched on under Settings → Display → L
 
 | | all systems | additionally |
 |---|---|---|
-| Python | **≥ 3.12** (mitmproxy 12) | Linux: `python3-venv` |
+| Python | **≥ 3.12** (mitmproxy 12); use a current patch release, it is bundled into the core binary. The build scripts warn about versions with known security issues (`core/pycheck.py`) | Linux: `python3-venv` |
 | Node.js | ≥ 20 | |
 | Rust | stable (rustup) | |
 | Linux | | WebKitGTK 4.1 dev packages (`build.sh` checks and prints the apt/dnf/pacman/zypper command); for packet simulation `iproute2` and `nftables` or `iptables` |

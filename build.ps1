@@ -18,7 +18,7 @@ function Fail($msg) { Write-Host "FEHLER: $msg" -ForegroundColor Red; exit 1 }
 Step "Pruefe Werkzeuge"
 $pyExe = $null
 $pyArgs = @()
-foreach ($cand in @("py -3.13", "py -3.12", "python", "python3")) {
+foreach ($cand in @("py -3.14", "py -3.13", "py -3.12", "python", "python3")) {
     $parts = @($cand.Split(" "))
     $exe = $parts[0]
     $extra = @($parts | Select-Object -Skip 1)
@@ -57,6 +57,7 @@ if (-not $SkipCore) {
         & $pyExe @pyArgs -m venv core\.venv
         if ($LASTEXITCODE -ne 0) { Fail "venv konnte nicht erstellt werden" }
     }
+    & $venvPy core\pycheck.py
     & $venvPy -m pip install --upgrade pip --quiet
     & $venvPy -m pip install -r core\requirements.txt --quiet
     if ($LASTEXITCODE -ne 0) { Fail "pip install fehlgeschlagen" }
