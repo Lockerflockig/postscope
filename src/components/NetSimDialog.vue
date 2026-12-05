@@ -213,6 +213,7 @@ async function stop() {
           <span v-if="state.netsim.starting" class="dim">{{ t("Waiting for the password prompt …") }}</span>
           <span v-if="state.netsim.error" class="st-err small-info">{{ state.netsim.error }}</span>
         </div>
+        <small class="dim">{{ t("Local test servers (localhost) and containers on Docker/Podman bridges are included when the system supports it (nftables with cgroup matching): the status above then shows \"lo: yes\". With \"lo: no\" connections to localhost stay unaffected.") }}</small>
       </template>
 
       <div class="modal-actions">

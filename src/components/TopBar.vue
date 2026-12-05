@@ -185,6 +185,7 @@ const automationLabel = computed(() =>
         <option value="offline">{{ t("Network: offline") }}</option>
         <option value="custom">{{ t("Network: custom ({label})", { label: customLabel }) }}</option>
       </select>
+      <span v-if="state.throttle.offline_s" class="pill bad" :title="t('A rule put the test browser offline (flight mode); it comes back by itself.')">✈ {{ t("offline") }}</span>
       <button :title="t('Packet simulation: latency, loss, outages at packet level (Linux)')" :class="{ on: state.netsim.running }"
         @click="state.showNetSim = true">{{ state.netsim.running ? (state.netsim.outage_left_s > 0 ? "⚡ " : "≋ ") + t("Packet sim") : t("Packet sim") }}</button>
       <button v-if="state.intercepts.length" class="held" :title="t('Edit held requests/responses')" @click="state.showIntercepts = true">

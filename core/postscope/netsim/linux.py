@@ -9,6 +9,13 @@ Selecting the core's packets (first method that works on this kernel wins):
     1. "connmark": act_connmark restores the connection mark set by method 1 (exact)
     2. "ports":    tc flower filters on the core's local TCP ports
 For the cgroup methods the core is moved into its own cgroup v2 group (postscope-netem).
+Only connections the core opens count (conntrack direction "original"): the browser -> PostScope
+leg, also from devices in the LAN, is never shaped.
+
+Local test servers (nft-cgroup only): the loopback device gets the same setup with two netem
+bands, 1:4 for the core's packets (upload) and 1:5 for the replies of local servers (download,
+marked through the connection mark). Docker/Podman/libvirt bridges are handled like the
+default-route interfaces (containers on this machine).
 Latency/jitter are split over both directions (profile values are round-trip); the interfaces'
 netem shapes the upload (rate_up_kbit), the ifb device's the download (rate_kbit).
 
@@ -31,11 +38,16 @@ from typing import Callable
 from ..i18n import tr
 
 MARK = "0x5053"
+MARK_REPLY = "0x5054"  # replies of local servers on lo (download direction there)
+LO = "lo"
 CGROUP = "postscope-netem"
 CG_ROOT = Path("/sys/fs/cgroup")
 IFB = "psifb0"
 NFT_TABLE = "postscope_netem"
 IPT_COMMENT = "postscope-netem"
+# only connections the core opened (not browser/LAN device -> PostScope)
+XT_MATCH = ["-m", "cgroup", "--path", CGROUP, "-m", "conntrack", "--ctdir", "ORIGINAL",
+            "-m", "comment", "--comment", IPT_COMMENT]
 # 4 bands: 1-3 like the default prio qdisc, band 4 only via our filters
 PRIOMAP = "1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1".split()
 SEARCH_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
@@ -118,7 +130,8 @@ def netem_args(p: dict, outage: bool = False, direction: str = "down") -> list[s
 NFT_SCRIPT = f"""table inet {NFT_TABLE} {{
   chain out {{
     type filter hook output priority mangle; policy accept;
-    socket cgroupv2 level 1 "{CGROUP}" meta mark set {MARK} ct mark set {MARK}
+    socket cgroupv2 level 1 "{CGROUP}" ct direction original meta mark set {MARK} ct mark set {MARK}
+    oifname "{LO}" ct direction reply ct mark {MARK} meta mark set {MARK_REPLY}
   }}
 }}
 """
@@ -160,20 +173,21 @@ def core_ports(pid: int) -> set[int]:
                 inodes.add(link[8:-1])
     except OSError:
         return set()
-    ports: set[int] = set()
+    rows = []
     for name in ("tcp", "tcp6"):
         try:
             lines = Path(f"/proc/{pid}/net/{name}").read_text().splitlines()[1:]
         except OSError:
             continue
-        for line in lines:
-            f = line.split()
-            if len(f) < 10 or f[9] not in inodes or f[3] == "0A":  # 0A = LISTEN
-                continue
-            rem = f[2].split(":")[0]
-            if _is_loopback_hex(rem):
-                continue
-            ports.add(int(f[1].split(":")[1], 16))
+        rows += [f for f in (line.split() for line in lines) if len(f) >= 10 and f[9] in inodes]
+    # connections accepted on the proxy port (browser or LAN device -> PostScope) are not shaped
+    listening = {int(f[1].split(":")[1], 16) for f in rows if f[3] == "0A"}  # 0A = LISTEN
+    ports: set[int] = set()
+    for f in rows:
+        local = int(f[1].split(":")[1], 16)
+        if f[3] == "0A" or local in listening or _is_loopback_hex(f[2].split(":")[0]):
+            continue
+        ports.add(local)
     return ports
 
 
@@ -181,7 +195,9 @@ class LinuxNetem:
     def __init__(self, pid: int, run: Runner = default_runner):
         self.pid = pid
         self.run = run
-        self.ifaces: list[str] = []
+        self.ifaces: list[str] = []  # default-route interfaces + local bridges
+        self.lo = False  # loopback shaped too (local test servers)
+        self.skipped: list[str] = []  # bridges left alone (foreign traffic control setup)
         self.orig_cgroup: str | None = None
         self.active = False
         self.egress = ""  # nft-cgroup | xt-cgroup | ports
@@ -191,7 +207,9 @@ class LinuxNetem:
 
     @property
     def mode(self) -> str:
-        return f"out: {self.egress}, in: {self.ingress}"
+        local = "lo: " + ("yes" if self.lo else "no")
+        skipped = f", skipped: {', '.join(self.skipped)}" if self.skipped else ""
+        return f"out: {self.egress}, in: {self.ingress}, {local}{skipped}"
 
     # ---------- discovery ----------
     def default_interfaces(self) -> list[str]:
@@ -206,6 +224,19 @@ class LinuxNetem:
             except ValueError:
                 pass
         return devs
+
+    def bridge_interfaces(self) -> list[str]:
+        """Local bridges that are up (docker0, br-*, podman*, virbr*): containers/VMs on this machine."""
+        r = self.run(["ip", "-j", "link", "show", "type", "bridge"], None, False)
+        out = []
+        try:
+            for link in json.loads(r.stdout or "[]"):
+                name = link.get("ifname")
+                if name and "UP" in (link.get("flags") or []) and not name.startswith(IFB):
+                    out.append(name)
+        except ValueError:
+            pass
+        return out
 
     def _cgroup_of(self, pid: int) -> str:
         for line in Path(f"/proc/{pid}/cgroup").read_text().splitlines():
@@ -267,6 +298,15 @@ class LinuxNetem:
         if not self.ifaces:
             raise RuntimeError(tr("No network interface with a default route found"))
         foreign = self.foreign_qdiscs(self.ifaces)
+        # bridges are optional: one with its own setup is left alone instead of refusing
+        self.skipped = []
+        for br in self.bridge_interfaces():
+            if br in self.ifaces:
+                continue
+            if self.foreign_qdiscs([br]):
+                self.skipped.append(br)
+            else:
+                self.ifaces.append(br)
         if foreign:
             self.ifaces = []
             raise RuntimeError(tr(
@@ -274,7 +314,7 @@ class LinuxNetem:
                 "default qdiscs. Remove that setup first (e.g. tc qdisc del dev <dev> root) or run the simulation "
                 "on another machine.", list="; ".join(foreign)))
         for mod in ("ifb", "sch_netem", "sch_prio", "cls_fw", "cls_matchall", "cls_flower", "act_mirred",
-                    "act_connmark", "nft_socket", "xt_cgroup", "xt_mark"):
+                    "act_connmark", "nft_socket", "nft_ct", "xt_cgroup", "xt_mark", "xt_conntrack"):
             self.run(["modprobe", "-q", mod], None, False)
         try:
             self._setup_cgroup()
@@ -293,12 +333,34 @@ class LinuxNetem:
                     self.run(["tc", "filter", "add", "dev", dev, "parent", "1:", "protocol", "all", "prio", "1",
                               "handle", MARK, "fw", "flowid", "1:4"], None, True)
             self._setup_ingress()
+            self._setup_loopback(profile)
         except Exception:
             self.cleanup(quiet=True)
             raise
         self.active = True
         if "ports" in (self.egress, self.ingress):
             self.sync_ports()
+
+    def _setup_loopback(self, profile: dict) -> None:
+        """Local test servers: needs the connection marks of nft-cgroup (replies of local servers
+        are told apart from other loopback traffic by them). Optional: on failure lo stays as it is."""
+        self.lo = False
+        if self.egress != "nft-cgroup" or self.foreign_qdiscs([LO]):
+            return
+        # bands 1-3 as usual (priomap), 4 and 5 only through our filters
+        ok = self._ok(["tc", "qdisc", "add", "dev", LO, "root", "handle", "1:", "prio", "bands", "5", "priomap", *PRIOMAP])
+        ok = ok and self._ok(["tc", "qdisc", "add", "dev", LO, "parent", "1:4", "handle", "40:", "netem",
+                              *netem_args(profile, direction="up")])
+        ok = ok and self._ok(["tc", "qdisc", "add", "dev", LO, "parent", "1:5", "handle", "50:", "netem",
+                              *netem_args(profile, direction="down")])
+        ok = ok and self._ok(["tc", "filter", "add", "dev", LO, "parent", "1:", "protocol", "all", "prio", "1",
+                              "handle", MARK, "fw", "flowid", "1:4"])
+        ok = ok and self._ok(["tc", "filter", "add", "dev", LO, "parent", "1:", "protocol", "all", "prio", "2",
+                              "handle", MARK_REPLY, "fw", "flowid", "1:5"])
+        if ok:
+            self.lo = True
+        elif self._root_is_ours(self._qdiscs(LO)):
+            self.run(["tc", "qdisc", "del", "dev", LO, "root"], None, False)
 
     def _setup_cgroup(self) -> None:
         if not (CG_ROOT / "cgroup.controllers").exists():
@@ -315,8 +377,7 @@ class LinuxNetem:
         if self.orig_cgroup is not None:
             ok = True
             for ipt in ("iptables", "ip6tables"):
-                ok = ok and self._ok([ipt, "-t", "mangle", "-A", "OUTPUT", "-m", "cgroup", "--path", CGROUP,
-                                      "-m", "comment", "--comment", IPT_COMMENT, "-j", "MARK", "--set-xmark", f"{MARK}/0xffffffff"])
+                ok = ok and self._ok([ipt, "-t", "mangle", "-A", "OUTPUT", *XT_MATCH, "-j", "MARK", "--set-xmark", f"{MARK}/0xffffffff"])
             if ok:
                 self.egress = "xt-cgroup"
                 return
@@ -378,13 +439,18 @@ class LinuxNetem:
     def apply(self, profile: dict, outage: bool = False) -> None:
         """Change the running netem qdiscs (one tc process for all devices: called up to 10x/s
         while a trace or drift runs)."""
-        lines = [" ".join(["qdisc", "change", "dev", dev, "parent", "1:4", "handle", "40:", "netem",
-                           *netem_args(profile, outage, "down" if dev == IFB else "up")])
-                 for dev in [*self.ifaces, IFB]]
+        targets = [(dev, "1:4", "40:", "down" if dev == IFB else "up") for dev in [*self.ifaces, IFB]]
+        if self.lo:
+            targets += [(LO, "1:4", "40:", "up"), (LO, "1:5", "50:", "down")]
+        lines = [" ".join(["qdisc", "change", "dev", dev, "parent", parent, "handle", handle, "netem",
+                           *netem_args(profile, outage, direction)])
+                 for dev, parent, handle, direction in targets]
         self.run(["tc", "-batch", "-"], "\n".join(lines) + "\n", True)
 
     def _remove_iptables(self) -> None:
         for ipt in ("iptables", "ip6tables"):
+            self.run([ipt, "-t", "mangle", "-D", "OUTPUT", *XT_MATCH, "-j", "MARK", "--set-xmark", f"{MARK}/0xffffffff"], None, False)
+            # rule of versions before the direction match
             self.run([ipt, "-t", "mangle", "-D", "OUTPUT", "-m", "cgroup", "--path", CGROUP, "-m", "comment",
                       "--comment", IPT_COMMENT, "-j", "MARK", "--set-xmark", f"{MARK}/0xffffffff"], None, False)
 
@@ -398,7 +464,8 @@ class LinuxNetem:
                 errors.append(f"{' '.join(cmd)}: {(r.stderr or '').strip()}")
 
         # only our own qdiscs; a foreign setup (or one added meanwhile) stays untouched
-        for dev in self.ifaces or self.default_interfaces():
+        devs = list(dict.fromkeys([*self.ifaces, *self.default_interfaces(), *self.bridge_interfaces(), LO]))
+        for dev in devs:
             if self._root_is_ours(self._qdiscs(dev)):
                 run(["tc", "qdisc", "del", "dev", dev, "root"])
             if self._ingress_is_ours(dev):
@@ -424,6 +491,7 @@ class LinuxNetem:
                 if not quiet:
                     errors.append(f"cgroup {cg}: {e}")
         self.active = False
+        self.lo = False
         self.ports.clear()
         # first cleanup at setup runs before a method was chosen: keep "" so all methods get removed
         if not quiet:

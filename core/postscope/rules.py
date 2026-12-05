@@ -39,7 +39,7 @@ from .partial import send_partial
 log = logging.getLogger("postscope")
 
 ACTIONS = ("intercept", "block", "respond", "delay", "bandwidth", "fail", "drop_response", "truncate",
-           "headers", "replace", "redirect", "cut_upload")
+           "headers", "replace", "redirect", "cut_upload", "network_switch")
 PHASES = ("request", "response")
 
 DEFAULT_PARAMS: dict[str, dict[str, Any]] = {
@@ -63,8 +63,10 @@ DEFAULT_PARAMS: dict[str, dict[str, Any]] = {
     # "error" = it is cut as well and the app sees the error
     "drop_response": {"percent": 100, "mode": "kill", "hang_s": 120, "outage_s": 0, "retry": "error",
                       "outage_mode": "silent", "outage_scope": "host"},
-    # cut the response body after N bytes or to N percent
-    "truncate": {"mode": "percent", "value": 50},
+    # cut the response body after N bytes or to N percent. abort: announce the full length, send the
+    # first part and cut the connection (download aborted, the browser sees a network error);
+    # otherwise a complete, shorter response (Content-Length fixed). Rules saved before: no abort
+    "truncate": {"mode": "percent", "value": 50, "abort": True},
     # rewrite headers: one per line, "Name: value" sets (replaces), "-Name" removes
     "headers": {"lines": ""},
     # find/replace text or regex in the body (request or response) or in the URL (request)
@@ -75,19 +77,27 @@ DEFAULT_PARAMS: dict[str, dict[str, Any]] = {
     # (mode percent|bytes, value), then both sides hang for hang_s and are cut; outage_s like drop_response
     "cut_upload": {"mode": "percent", "value": 50, "hang_s": 15, "outage_s": 15, "retry": "error",
                    "outage_mode": "silent", "outage_scope": "host"},
+    # network switch (Wi-Fi -> mobile): the response is lost, every open connection through the proxy
+    # (keep-alive, WebSockets, all hosts) is cut, the network is gone for offline_s (browser_offline:
+    # the test browser also goes offline via CDP), afterwards optionally another latency
+    # (after_latency_ms, -1 = unchanged; packet simulation profile or Chromium throttling)
+    "network_switch": {"offline_s": 2, "browser_offline": True, "after_latency_ms": -1},
 }
 # Simulated outage of drop_response / cut_upload:
 #   outage_mode "silent" = dead zone: new requests, responses and WebSocket messages hang until the
 #                outage is over (then they go on, like TCP after a short dead zone); navigator.onLine stays true
 #   outage_mode "reset"  = connection errors: new requests fail at once, open WebSockets are cut
+#   outage_mode "offline" = flight mode: like reset, and the test browser goes offline via CDP for the
+#                duration (navigator.onLine false, offline/online events; Chromium started by PostScope)
 #   outage_scope "host" = only the rule's host, "all" = every host (CDN, auth, analytics fail too)
-OUTAGE_MODES = ("silent", "reset")
+OUTAGE_MODES = ("silent", "reset", "offline")
+RESET_MODES = ("reset", "offline")  # new requests fail at once, open WebSockets are cut
 OUTAGE_SCOPES = ("host", "all")
 ALL_HOSTS = "*"
 
 # Phase is fixed for most actions
 FIXED_PHASE = {"block": "request", "respond": "request", "fail": "request", "drop_response": "response", "truncate": "response",
-               "redirect": "request", "cut_upload": "request"}
+               "redirect": "request", "cut_upload": "request", "network_switch": "response"}
 
 
 def normalize_rule(data: dict) -> dict:
@@ -121,6 +131,15 @@ def normalize_rule(data: dict) -> dict:
                 raise ValueError(tr("{name} must be a number", name=k)) from e
     if "retry" in params and params["retry"] not in ("allow", "error"):
         params["retry"] = DEFAULT_PARAMS[action]["retry"]
+    if action == "truncate":
+        params["abort"] = bool(params.get("abort"))
+    if action == "network_switch":
+        try:
+            params["offline_s"] = min(3600.0, max(0.0, float(params.get("offline_s") or 0)))
+            params["after_latency_ms"] = min(60_000.0, max(-1.0, float(params.get("after_latency_ms", -1))))
+        except (TypeError, ValueError) as e:
+            raise ValueError(tr("{name} must be a number", name="offline_s / after_latency_ms")) from e
+        params["browser_offline"] = bool(params.get("browser_offline"))
     if "outage_mode" in params and params["outage_mode"] not in OUTAGE_MODES:
         params["outage_mode"] = "silent"
     if "outage_scope" in params and params["outage_scope"] not in OUTAGE_SCOPES:
@@ -230,6 +249,9 @@ def _parse_headers(text: str) -> list[tuple[bytes, bytes]]:
     return out
 
 
+# truncate with abort: time to get the first part out before the connection is cut
+ABORT_AFTER_S = 0.5
+
 # a retry of a cut request arrives within milliseconds; an app's own retry comes much later
 RETRY_WINDOW_S = 2.0
 
@@ -249,6 +271,8 @@ def _outage_text(p: dict) -> str:
     where = tr(" for all hosts") if p.get("outage_scope") == "all" else ""
     if p.get("outage_mode", "reset") == "silent":
         return tr(", silent outage {s:.0f} s{where} (requests and WebSocket messages hang)", s=seconds, where=where)
+    if p.get("outage_mode") == "offline":
+        return tr(", flight mode {s:.0f} s{where} (browser offline, WebSockets cut)", s=seconds, where=where)
     return tr(", outage {s:.0f} s{where} incl. WebSockets", s=seconds, where=where)
 
 
@@ -282,6 +306,23 @@ def _abort_connection(flow: http.HTTPFlow) -> None:
         flow.kill()
 
 
+def _abort_all_connections() -> int:
+    """Cut every client connection the proxy holds (keep-alive, WebSockets, all hosts). Returns how many."""
+    try:
+        from mitmproxy import ctx
+
+        handlers = list(ctx.master.addons.get("proxyserver").connections.values())
+    except Exception:  # noqa: BLE001 - internal API
+        return 0
+    n = 0
+    for handler in handlers:
+        for io in list(handler.transports.values()):
+            if io.writer is not None:
+                io.writer.transport.abort()
+        n += 1
+    return n
+
+
 _DECISION_TEXT = {"resume": "released", "edited": "edited", "drop": "dropped", "timeout": "timeout, unchanged"}
 
 
@@ -304,6 +345,8 @@ class Rules:
         # set by the core: response size in bytes above which responses are streamed, None = never
         self.stream_limit: Callable[[], int | None] | None = None
         self.stream_requests: Callable[[], int | None] | None = None  # upload size limit like stream_limit
+        self.on_offline: Callable[[float], Awaitable[None]] | None = None  # flight mode of the test browser
+        self.on_latency: Callable[[float], Awaitable[None]] | None = None  # network switch: new latency (ms)
         self.reload()
 
     def reload(self) -> None:
@@ -343,9 +386,12 @@ class Rules:
             rule["enabled"] = False
         self.store.record_rule_hit(rule["id"], rule["hits"], off)
         if self.broadcast:
-            task = asyncio.get_running_loop().create_task(self.broadcast({"type": "rules", "rules": self.store.list_rules()}))
-            self._tasks.add(task)
-            task.add_done_callback(self._tasks.discard)
+            self._spawn(self.broadcast({"type": "rules", "rules": self.store.list_rules()}))
+
+    def _spawn(self, coro: Awaitable) -> None:
+        task = asyncio.get_running_loop().create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
 
     async def _cut_upload(self, flow: http.HTTPFlow, rule: dict, p: dict) -> None:
         """Dead zone during the upload (see partial.py). The browser's request hangs for hang_s and
@@ -357,6 +403,7 @@ class Rules:
         hang = max(0.0, float(p.get("hang_s", 15) or 0))
         self._fire(flow, rule, tr("upload cut after {n} of {total} B, both sides hang {s:.0f} s{extra}",
                                   n=n, total=len(body), s=hang, extra=_outage_text(p)))
+        await self._browser_offline(p)
         self._start_outage(flow, p)
         # the browser's request must never reach the server in full: kill in any case
         try:
@@ -409,6 +456,16 @@ class Rules:
         return policy == "error"
 
     # ---------- simulated outage (drop_response / cut_upload with outage_s) ----------
+    async def _browser_offline(self, p: dict) -> None:
+        """Flight mode: switch the test browser offline before the connections fail (like the OS
+        dropping the network first); a slow or missing browser does not hold up the rule."""
+        seconds = max(0.0, float(p.get("outage_s", 0) or 0))
+        if seconds and p.get("outage_mode") == "offline" and self.on_offline:
+            try:
+                await asyncio.wait_for(asyncio.shield(self.on_offline(seconds)), 1.5)
+            except Exception:  # noqa: BLE001 - timeout or no browser: the outage still runs
+                pass
+
     def _start_outage(self, flow: http.HTTPFlow, p: dict) -> None:
         seconds = max(0.0, float(p.get("outage_s", 0) or 0))
         if not seconds:
@@ -418,11 +475,32 @@ class Rules:
         until = time.time() + seconds
         if until > self.outages.get(key, (0.0, mode))[0]:
             self.outages[key] = (until, mode)
-        if mode == "reset":
+        if mode in RESET_MODES:
             for f in list(self.ws_flows):
                 if key == ALL_HOSTS or f.request.pretty_host == key:
                     _abort_connection(f)  # open WebSockets die with the "network"
         # silent: open WebSockets stay; their messages are held in websocket_message
+
+    async def _network_switch(self, flow: http.HTTPFlow, rule: dict, p: dict) -> None:
+        offline = float(p.get("offline_s", 0) or 0)
+        latency = float(p.get("after_latency_ms", -1))
+        mode = "offline" if p.get("browser_offline") else "reset"
+        detail = tr("network switch: response lost, all connections cut")
+        if offline:
+            detail += tr(", offline {s:.1f} s", s=offline)
+        if latency >= 0:
+            detail += tr(", then {ms:.0f} ms latency", ms=latency)
+        self._fire(flow, rule, detail)
+        outage = {"outage_s": offline, "outage_mode": mode, "outage_scope": "all"}
+        await self._browser_offline(outage)
+        self._start_outage(flow, outage)
+        self._cut_flow(flow, "error")
+        _abort_all_connections()
+        if latency >= 0 and self.on_latency:
+            async def later() -> None:
+                await asyncio.sleep(offline)  # the new network appears after the gap
+                await self.on_latency(latency)
+            self._spawn(later())
 
     def _outage(self, flow: http.HTTPFlow) -> tuple[float, str]:
         """(seconds left, mode) of the outage that applies to this flow; (0, "") = none.
@@ -467,7 +545,7 @@ class Rules:
             flow.kill()
             return
         left, mode = self._outage(flow)
-        if left and mode == "reset":
+        if left and mode in RESET_MODES:
             flow.metadata.setdefault("postscope_rules", []).append(tr("outage simulated ({s:.1f} s left)", s=left))
             self._cut_flow(flow)
             return
@@ -623,12 +701,17 @@ class Rules:
             if p.get("mode") == "hang":
                 hang = max(0.0, float(p.get("hang_s", 120)))
                 self._fire(flow, rule, tr("response held back, disconnected after {s:.0f} s{extra}", s=hang, extra=extra))
+                await self._browser_offline(p)
                 self._start_outage(flow, p)
                 await asyncio.sleep(hang)
             else:
                 self._fire(flow, rule, tr("response dropped, connection cut{extra}", extra=extra))
+                await self._browser_offline(p)
                 self._start_outage(flow, p)
             self._cut_flow(flow, p.get("retry", "error"))
+            return True
+        elif a == "network_switch":
+            await self._network_switch(flow, rule, p)
             return True
         elif a == "headers":
             changes = apply_header_lines(flow.response.headers, p.get("lines", ""))
@@ -638,6 +721,20 @@ class Rules:
             n = _replace_in_message(flow.response, p)
             if n:
                 self._fire(flow, rule, tr("{n}× in the body", n=n))
+        elif a == "truncate" and p.get("abort", False):
+            # as sent on the wire (compressed bodies stay compressed: an aborted gzip download)
+            raw = flow.response.raw_content or b""
+            value = float(p.get("value", 0))
+            n = int(len(raw) * value / 100) if p.get("mode") == "percent" else int(value)
+            n = max(0, min(n, len(raw)))
+            if n < len(raw):
+                resp = flow.response
+                resp.headers.pop("transfer-encoding", None)
+                resp.headers["content-length"] = str(len(raw))  # the full length stays announced
+                resp.raw_content = raw[:n]  # (the raw setter leaves the headers alone)
+                self._fire(flow, rule, tr("{n} of {total} B sent, then the connection was cut", n=n, total=len(raw)))
+                # cut once the part is out; the browser still waits for the rest
+                asyncio.get_running_loop().call_later(ABORT_AFTER_S, _abort_connection, flow)
         elif a == "truncate":
             content = flow.response.get_content(strict=False) or b""
             value = float(p.get("value", 0))

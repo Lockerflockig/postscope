@@ -124,6 +124,7 @@ DE: dict[str, str] = {
     "Browser throttling not applied: {err}": "Browser-Drosselung nicht gesetzt: {err}",
     "Network preset {name} not applied: packet mode needs root, choose it in the top bar.":
         "Netz-Vorlage {name} nicht gesetzt: Der Paket-Modus braucht Root, bitte in der Leiste wählen.",
+    "{n} of {total} B sent, then the connection was cut": "{n} von {total} B gesendet, dann Verbindung getrennt",
     "browser retry of {ref}, {ms:.0f} ms after the cut": "Browser-Wiederholung von {ref}, {ms:.0f} ms nach dem Trennen",
     "a cut request": "einem getrennten Request",
     ": cut as well, the error reaches the app": ": ebenfalls getrennt, der Fehler erreicht die App",
@@ -156,6 +157,11 @@ DE: dict[str, str] = {
     ", silent outage {s:.0f} s{where} (requests and WebSocket messages hang)":
         ", stiller Ausfall {s:.0f} s{where} (Requests und WebSocket-Nachrichten hängen)",
     " for all hosts": " für alle Hosts",
+    ", flight mode {s:.0f} s{where} (browser offline, WebSockets cut)":
+        ", Flugmodus {s:.0f} s{where} (Browser offline, WebSockets getrennt)",
+    "network switch: response lost, all connections cut": "Netzwechsel: Antwort verloren, alle Verbindungen getrennt",
+    ", offline {s:.1f} s": ", {s:.1f} s offline",
+    ", then {ms:.0f} ms latency": ", danach {ms:.0f} ms Latenz",
     "request held by a silent outage for {s:.1f} s": "Request {s:.1f} s durch stillen Ausfall angehalten",
     "response held by a silent outage for {s:.1f} s": "Response {s:.1f} s durch stillen Ausfall angehalten",
     "response held back, disconnected after {s:.0f} s{extra}": "Antwort zurückgehalten, nach {s:.0f} s getrennt{extra}",

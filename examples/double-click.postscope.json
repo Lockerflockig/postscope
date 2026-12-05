@@ -1,0 +1,86 @@
+{
+  "postscope_scenario": 1,
+  "name": "Double click on the order button (real browser)",
+  "note": "Clicks the order button twice in quick succession in the Chromium test browser, the way an impatient user does. Unlike \"Edit and resend\" this also tests the app: does it disable the button, does it debounce, does a second POST leave at all?\n\nBefore use: in the test script change the URL of the goto step and the selector of the click step to your shop (e.g. button[type=submit] or #checkout-submit). Start the browser via PostScope (Chromium).\n\nRule 1 (on): the order response arrives 2 s late, so the second click lands while the first order is still pending (the dangerous window on a slow network).\nRule 2 (off, variant): the first response is lost (with a short outage), the app may retry and order twice.\nTest script: click step with \"count\": 2; the pause between the two clicks is the script's step delay (150 ms here, set under Run settings).\n\nWatch for: one or two POSTs to the order endpoint; the repeat highlight marks the second one. Two answered POSTs = double order.",
+  "created": "2026-12-05T00:00:00",
+  "app_version": "0.2.2",
+  "rules": [
+    {
+      "name": "Order: response 2 s late",
+      "enabled": true,
+      "methods": [
+        "POST"
+      ],
+      "pattern": "*/order*",
+      "phase": "response",
+      "action": "delay",
+      "params": {
+        "ms": 2000,
+        "jitter_ms": 0
+      },
+      "max_hits": 0
+    },
+    {
+      "name": "Order: first response lost",
+      "enabled": false,
+      "methods": [
+        "POST"
+      ],
+      "pattern": "*/order*",
+      "phase": "response",
+      "action": "drop_response",
+      "params": {
+        "percent": 100,
+        "mode": "kill",
+        "hang_s": 120,
+        "outage_s": 3,
+        "retry": "error",
+        "outage_mode": "reset",
+        "outage_scope": "host"
+      },
+      "max_hits": 1
+    }
+  ],
+  "settings": {
+    "capture": {
+      "methods": [
+        "POST"
+      ]
+    },
+    "repeat": {
+      "highlight": true,
+      "ignore_timestamps": true
+    }
+  },
+  "tests": [
+    {
+      "name": "Double click order",
+      "settings": {
+        "repeat": 1,
+        "pause_ms": 1000,
+        "step_delay_ms": 150,
+        "timeout_ms": 10000,
+        "stop_on_error": true,
+        "session_per_run": true
+      },
+      "steps": [
+        {
+          "action": "goto",
+          "url": "https://shop.example.com/checkout"
+        },
+        {
+          "action": "click",
+          "selectors": [
+            "#checkout-submit",
+            "button[type=submit]"
+          ],
+          "count": 2
+        },
+        {
+          "action": "wait",
+          "ms": 4000
+        }
+      ]
+    }
+  ]
+}

@@ -107,6 +107,7 @@ async function send() {
           <small class="dim">{{ t("0 ms = all at the same moment (double-submit test)") }}</small>
         </div>
         <small class="dim">{{ t("Resent requests pass the rules and are always captured (marked ↻).") }}</small>
+        <small class="dim">{{ t("Resending tests the server only: a real double click also tests the app (is the button disabled, does a second request leave at all?). For that use a test script with a click step \"count\": 2, see examples/double-click.postscope.json.") }}</small>
       </template>
       <div class="modal-actions">
         <button @click="state.resendId = null">{{ t("Cancel") }}</button>

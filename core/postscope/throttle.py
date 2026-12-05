@@ -15,6 +15,7 @@ import contextlib
 import itertools
 import json
 import logging
+import time
 import urllib.request
 from typing import Awaitable, Callable
 
@@ -89,13 +90,64 @@ class Throttle:
         self.backend = "cdp"  # cdp | netem
         self.netem_profile: dict | None = None  # profile applied for the preset in packet mode
         self.netsim_before: dict | None = None  # packet simulation profile that ran before (restored on "off")
+        self.offline_until = 0.0  # monotonic; a rule's flight mode (see offline_for), on top of the preset
         self._task: asyncio.Task | None = None
         # _sync runs from set() and from the poll loop: never attach twice to the same tab
         self._lock = asyncio.Lock()
 
     def status(self) -> dict:
         return {"preset": self.preset, "conditions": self.conditions, "tabs": len(self.tabs), "error": self.error,
-                "backend": self.backend}
+                "backend": self.backend, "offline_s": round(self._offline_left(), 1)}
+
+    def _offline_left(self) -> float:
+        return max(0.0, self.offline_until - time.monotonic())
+
+    def _effective(self) -> dict | None:
+        """Conditions the tabs get: the flight mode wins over the preset; None = no emulation."""
+        return PRESETS["offline"] if self._offline_left() else self.conditions
+
+    async def _push(self) -> None:
+        eff = self._effective() or NONE
+        for tab in list(self.tabs.values()):
+            with contextlib.suppress(Exception):
+                await tab.send("Network.emulateNetworkConditions", eff)
+
+    def _ensure_loop(self) -> None:
+        if not self._task or self._task.done():
+            self._task = asyncio.create_task(self._loop())
+
+    async def offline_for(self, seconds: float) -> None:
+        """Flight mode for the test browser (rule outage "offline"): navigator.onLine turns false and
+        the page gets the offline event, afterwards the preset (or nothing) applies again.
+        Works with CDP and in packet mode (the netem profile keeps running underneath)."""
+        if seconds <= 0:
+            return
+        self.offline_until = max(self.offline_until, time.monotonic() + seconds)
+        await self._push()
+        self._ensure_loop()
+        await self._sync()
+        await self._changed()
+
+    async def _end_offline(self) -> None:
+        self.offline_until = 0.0
+        if self.conditions is None:
+            await self._detach_all()
+            self.error = None
+        else:
+            await self._push()
+        await self._changed()
+
+    async def _detach_all(self) -> None:
+        async with self._lock:
+            tabs = list(self.tabs.values())
+            self.tabs.clear()
+        for tab in tabs:
+            try:
+                await tab.send("Network.emulateNetworkConditions", NONE)
+                await tab.send("Network.disable")
+            except Exception as e:  # noqa: BLE001
+                log.warning("CDP reset failed: %s", e)
+            await tab.close()
 
     async def _changed(self) -> None:
         if self.broadcast:
@@ -118,27 +170,15 @@ class Throttle:
         self.netem_profile = None
         self.preset = preset
         self.conditions = conditions
-        if conditions is None:
+        if conditions is None and not self._offline_left():
             if self._task:
                 self._task.cancel()
                 self._task = None
-            async with self._lock:
-                tabs = list(self.tabs.values())
-                self.tabs.clear()
-            for tab in tabs:
-                try:
-                    await tab.send("Network.emulateNetworkConditions", NONE)
-                    await tab.send("Network.disable")
-                except Exception as e:  # noqa: BLE001
-                    log.warning("CDP reset failed: %s", e)
-                await tab.close()
+            await self._detach_all()
             self.error = None
         else:
-            for tab in list(self.tabs.values()):
-                with contextlib.suppress(Exception):
-                    await tab.send("Network.emulateNetworkConditions", conditions)
-            if not self._task or self._task.done():
-                self._task = asyncio.create_task(self._loop())
+            await self._push()  # during a flight mode it stays offline, the preset follows afterwards
+            self._ensure_loop()
             await self._sync()
         await self._changed()
         return self.status()
@@ -169,23 +209,29 @@ class Throttle:
             if tid not in pages or self.tabs[tid].reader.done():
                 await self.tabs.pop(tid).close()
         for tid, t in pages.items():
-            if tid in self.tabs or self.conditions is None:
+            eff = self._effective()
+            if tid in self.tabs or eff is None:
                 continue
             try:
                 ws = await connect(t["webSocketDebuggerUrl"], max_size=None, proxy=None, open_timeout=3)
                 tab = _Tab(ws)
                 await tab.send("Network.enable")
-                await tab.send("Network.emulateNetworkConditions", self.conditions)
+                await tab.send("Network.emulateNetworkConditions", eff)
                 self.tabs[tid] = tab
             except Exception as e:  # noqa: BLE001
                 log.warning("CDP attach failed for %s: %s", t.get("url"), e)
 
     async def _loop(self) -> None:
         last = None
-        while self.conditions is not None:
+        while self._effective() is not None or self.offline_until:
+            if self.offline_until and not self._offline_left():
+                await self._end_offline()
+                if self.conditions is None:
+                    break
             await self._sync()
             now = (len(self.tabs), self.error)
             if now != last:
                 last = now
                 await self._changed()
-            await asyncio.sleep(POLL_S)
+            left = self._offline_left()
+            await asyncio.sleep(min(POLL_S, left) if left else POLL_S)

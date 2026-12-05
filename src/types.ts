@@ -150,7 +150,7 @@ export interface HistoryEntry {
 
 export type RuleAction =
   | "intercept" | "block" | "respond" | "delay" | "bandwidth" | "fail" | "drop_response" | "truncate"
-  | "headers" | "replace" | "redirect" | "cut_upload";
+  | "headers" | "replace" | "redirect" | "cut_upload" | "network_switch";
 export type RulePhase = "request" | "response";
 
 export interface Rule {
@@ -193,6 +193,7 @@ export interface ThrottleStatus {
   tabs: number; // controlled browser tabs
   error: string | null;
   backend: "cdp" | "netem";
+  offline_s?: number; // flight mode of a rule (outage "offline" / network switch) still running
 }
 
 // ---------- test automation ----------

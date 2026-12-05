@@ -189,6 +189,8 @@ export const de: Record<string, string> = {
   "Buffer: queue in front of the bottleneck, as time at the bandwidth; full = packets are dropped, otherwise the delay grows (bufferbloat). Bursts: packets leave in groups like on Wi-Fi/LTE.":
     "Puffer: Warteschlange vor dem Engpass, als Zeit bei der Bandbreite; voll = Pakete werden verworfen, sonst wächst die Verzögerung (Bufferbloat). Bündel: Pakete gehen gruppiert raus wie bei WLAN/LTE.",
   "Changes over time": "Veränderung über die Zeit",
+  "Local test servers (localhost) and containers on Docker/Podman bridges are included when the system supports it (nftables with cgroup matching): the status above then shows \"lo: yes\". With \"lo: no\" connections to localhost stay unaffected.":
+    "Lokale Testserver (localhost) und Container an Docker-/Podman-Bridges werden einbezogen, wenn das System es unterstützt (nftables mit cgroup-Abgleich): Der Status oben zeigt dann „lo: yes“. Bei „lo: no“ bleiben Verbindungen zu localhost unbeeinflusst.",
   "Drift of bandwidth and latency (± %)": "Schwankung von Bandbreite und Latenz (± %)",
   "New values every (s)": "Neue Werte alle (s)",
   "Trace (CSV or Mahimahi download)": "Messreihe (CSV oder Mahimahi-Download)",
@@ -204,6 +206,13 @@ export const de: Record<string, string> = {
   "CSV: one line per step \"download kbit/s, upload kbit/s, round trip ms, loss %\" (empty = profile value). Mahimahi: cellular traces with one line per packet opportunity. The trace runs in a loop; drift applies on top of it.":
     "CSV: eine Zeile pro Schritt „Download kbit/s, Upload kbit/s, Round Trip ms, Verlust %“ (leer = Profilwert). Mahimahi: Mobilfunk-Messreihen mit einer Zeile pro Sendegelegenheit. Die Messreihe läuft in Schleife; die Schwankung kommt obendrauf.",
   "Browser retry": "Browser-Wiederholung",
+  "The response body is cut off: as an aborted download (network error in the browser) or as a complete but shorter response.":
+    "Der Response-Body wird abgeschnitten: als abgebrochener Download (Netzwerkfehler im Browser) oder als vollständige, kürzere Antwort.",
+  "then cut": "dann getrennt",
+  "Abort the download (cut the connection)": "Download abbrechen (Verbindung trennen)",
+  "The full length is announced, the first part is sent, then the connection is cut: the browser sees a network error (ERR_CONTENT_LENGTH_MISMATCH), like a download breaking off.":
+    "Die volle Länge wird angekündigt, der erste Teil gesendet, dann die Verbindung getrennt: Der Browser sieht einen Netzwerkfehler (ERR_CONTENT_LENGTH_MISMATCH), wie bei einem abreißenden Download.",
+  "The browser gets a complete, shorter response (Content-Length adjusted).": "Der Browser bekommt eine vollständige, kürzere Antwort (Content-Length angepasst).",
   "0 = only this response.": "0 = nur diese Response.",
   "0 = only this request.": "0 = nur dieser Request.",
   "Outage type": "Art des Ausfalls",
@@ -276,8 +285,6 @@ export const de: Record<string, string> = {
   "The server gets and processes the request, but its response never reaches the browser (e.g. a POST without OK). Disconnect immediately or hang until a timeout.":
     "Der Server bekommt und verarbeitet den Request, seine Antwort kommt aber nie beim Browser an (z. B. POST ohne OK). Sofort trennen oder bis zum Timeout hängen lassen.",
   "Truncate response": "Response kürzen",
-  "The response body is cut off (Content-Length matches the shortened length).":
-    "Body der Response wird abgeschnitten (Content-Length passt zur gekürzten Länge).",
   'Delete rule "{name}"?': "Regel „{name}“ löschen?",
   "hold {part}": "{part} anhalten",
   "cut connection": "Verbindung trennen",
@@ -442,6 +449,25 @@ export const de: Record<string, string> = {
 
   // ---------- cut upload ----------
   "Cut upload": "Upload abbrechen",
+  "Resending tests the server only: a real double click also tests the app (is the button disabled, does a second request leave at all?). For that use a test script with a click step \"count\": 2, see examples/double-click.postscope.json.":
+    "Erneutes Senden testet nur den Server: Ein echter Doppelklick testet auch die App (wird der Button gesperrt, geht überhaupt eine zweite Anfrage raus?). Dafür ein Testskript mit Klick-Schritt \"count\": 2 nutzen, siehe examples/double-click.postscope.json.",
+  "Network switch": "Netzwechsel",
+  "Like switching from Wi-Fi to mobile data: the response of the matching request is lost, every open connection (keep-alive, WebSockets, all hosts) is cut, the network is gone for a moment and may come back with another latency.": "Wie der Wechsel von WLAN zu Mobilfunk: Die Antwort der passenden Anfrage geht verloren, alle offenen Verbindungen (Keep-alive, WebSockets, alle Hosts) werden getrennt, das Netz ist kurz weg und kommt eventuell mit anderer Latenz zurück.",
+  "flight mode {s} s": "Flugmodus {s} s",
+  "network switch": "Netzwechsel",
+  "offline {s} s": "offline {s} s",
+  "(browser too)": "(auch Browser)",
+  "then {ms} ms": "danach {ms} ms",
+  "Triggers when the response of a matching request arrives: the server has processed the request, the app never gets the answer.": "Greift, wenn die Antwort einer passenden Anfrage eintrifft: Der Server hat die Anfrage verarbeitet, die App bekommt die Antwort nie.",
+  "No network for (s)": "Kein Netz für (s)",
+  "Meanwhile new requests to all hosts fail at once. 0 = the new network is there right away.": "Währenddessen schlagen neue Anfragen an alle Hosts sofort fehl. 0 = das neue Netz ist sofort da.",
+  "Test browser offline meanwhile (navigator.onLine, offline/online events; Chromium started by PostScope)": "Testbrowser währenddessen offline (navigator.onLine, offline/online-Events; von PostScope gestartetes Chromium)",
+  "Latency afterwards (ms)": "Latenz danach (ms)",
+  "-1 = unchanged. Otherwise the running packet simulation profile (or the Chromium throttling) gets this latency, e.g. 40 → 150 for Wi-Fi → LTE.": "-1 = unverändert. Sonst bekommt das laufende Paketsimulations-Profil (oder die Chromium-Drosselung) diese Latenz, z. B. 40 → 150 für WLAN → LTE.",
+  "flight mode: browser offline": "Flugmodus: Browser offline",
+  "Like connection errors, and the test browser itself goes offline for the duration: navigator.onLine is false, the page gets the offline and online events. Needs Chromium started by PostScope.": "Wie Verbindungsfehler, zusätzlich geht der Testbrowser selbst für die Dauer offline: navigator.onLine ist false, die Seite bekommt die offline- und online-Events. Braucht ein von PostScope gestartetes Chromium.",
+  "A rule put the test browser offline (flight mode); it comes back by itself.": "Eine Regel hat den Testbrowser offline geschaltet (Flugmodus); er kommt von selbst zurück.",
+  "offline": "offline",
   "Dead zone in the middle of the upload: the server gets the headers (with the full Content-Length) and only part of the body, then the connection goes silent and is cut. The note on the request says what the server did meanwhile.":
     "Funkloch mitten im Upload: Der Server bekommt die Header (mit der vollen Content-Length) und nur einen Teil des Bodys, dann wird die Verbindung stumm und schließlich getrennt. Die Notiz am Request sagt, was der Server in der Zeit getan hat.",
   "upload cut at {v}": "Upload abgebrochen bei {v}",

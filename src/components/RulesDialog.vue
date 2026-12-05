@@ -14,8 +14,9 @@ const ACTIONS: { value: RuleAction; label: string; hint: string }[] = [
   { value: "bandwidth", label: "Bandwidth", hint: "Simulate a slow line: the body is held back for size ÷ rate and then delivered in one piece. For real progressive loading: \"Network: …\" at the top (Chromium)." },
   { value: "fail", label: "Failure rate", hint: "Some of the requests fail (randomly)." },
   { value: "drop_response", label: "Drop response", hint: "The server gets and processes the request, but its response never reaches the browser (e.g. a POST without OK). Disconnect immediately or hang until a timeout." },
-  { value: "truncate", label: "Truncate response", hint: "The response body is cut off (Content-Length matches the shortened length)." },
+  { value: "truncate", label: "Truncate response", hint: "The response body is cut off: as an aborted download (network error in the browser) or as a complete but shorter response." },
   { value: "cut_upload", label: "Cut upload", hint: "Dead zone in the middle of the upload: the server gets the headers (with the full Content-Length) and only part of the body, then the connection goes silent and is cut. The note on the request says what the server did meanwhile." },
+  { value: "network_switch", label: "Network switch", hint: "Like switching from Wi-Fi to mobile data: the response of the matching request is lost, every open connection (keep-alive, WebSockets, all hosts) is cut, the network is gone for a moment and may come back with another latency." },
   { value: "headers", label: "Headers", hint: "Set, replace or remove headers of the request or the response." },
   { value: "replace", label: "Find & replace", hint: "Replace text (or a regular expression) in the request or response body, or in the request URL." },
   { value: "redirect", label: "Redirect host", hint: "Send the request to another server (e.g. production → staging). Path and query stay; later rules still match the original URL." },
@@ -28,11 +29,12 @@ const DEFAULTS: Record<RuleAction, Rule["params"]> = {
   bandwidth: { kbs: 50 },
   fail: { percent: 50, mode: "kill", status: 503, retry: "allow" },
   drop_response: { percent: 100, mode: "kill", hang_s: 120, outage_s: 0, retry: "error", outage_mode: "silent", outage_scope: "host" },
-  truncate: { mode: "percent", value: 50 },
+  truncate: { mode: "percent", value: 50, abort: true },
   headers: { lines: "" },
   replace: { find: "", replace: "", regex: false, target: "body" },
   redirect: { target: "", keep_host: false },
   cut_upload: { mode: "percent", value: 50, hang_s: 15, outage_s: 15, retry: "error", outage_mode: "silent", outage_scope: "host" },
+  network_switch: { offline_s: 2, browser_offline: true, after_latency_ms: -1 },
 };
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
@@ -47,13 +49,17 @@ function edit(r: Rule) {
   const copy: Rule = JSON.parse(JSON.stringify(r));
   // rules saved before outage modes existed run with connection errors (core default)
   if ("outage_s" in copy.params && !("outage_mode" in copy.params)) copy.params.outage_mode = "reset";
+  if (copy.action === "truncate" && !("abort" in copy.params)) copy.params.abort = false; // saved before the abort mode
   copy.params = { ...DEFAULTS[copy.action], ...copy.params }; // rules saved before a param existed
   editing.value = copy;
 }
 
 function outageSummary(p: Rule["params"]): string {
   if (!Number(p.outage_s)) return "";
-  const kind = p.outage_mode === "silent" ? t("silent outage {s} s", { s: p.outage_s }) : t("outage {s} s", { s: p.outage_s });
+  const kind =
+    p.outage_mode === "silent" ? t("silent outage {s} s", { s: p.outage_s })
+    : p.outage_mode === "offline" ? t("flight mode {s} s", { s: p.outage_s })
+    : t("outage {s} s", { s: p.outage_s });
   return " + " + kind + (p.outage_scope === "all" ? " " + t("(all hosts)") : "");
 }
 
@@ -68,7 +74,7 @@ function setAction(a: RuleAction) {
   if (!editing.value) return;
   editing.value.action = a;
   editing.value.params = { ...DEFAULTS[a] };
-  editing.value.phase = ["truncate", "bandwidth", "drop_response"].includes(a) ? "response" : "request";
+  editing.value.phase = ["truncate", "bandwidth", "drop_response", "network_switch"].includes(a) ? "response" : "request";
 }
 
 function setReplaceTarget(v: string) {
@@ -135,7 +141,7 @@ function summary(r: Rule): string {
       (Number(p.percent) < 100 ? `${p.percent} % ` : "") +
       (p.mode === "hang" ? t("response hangs {s} s", { s: p.hang_s }) : t("response dropped")) +
       outageSummary(p),
-    truncate: p.mode === "percent" ? t("to {v} %", { v: p.value }) : t("after {v} B", { v: p.value }),
+    truncate: (p.mode === "percent" ? t("to {v} %", { v: p.value }) : t("after {v} B", { v: p.value })) + (p.abort ? ", " + t("then cut") : ""),
     headers: `${part}: ` + String(p.lines || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean).join(", "),
     replace: `${p.target === "url" ? "URL" : part}: "${p.find}" → "${p.replace}"${p.regex ? " (re)" : ""}`,
     redirect: `→ ${p.target}`,
@@ -143,6 +149,10 @@ function summary(r: Rule): string {
       t("upload cut at {v}", { v: p.mode === "percent" ? `${p.value} %` : `${p.value} B` }) +
       ", " + t("hangs {s} s", { s: p.hang_s }) +
       outageSummary(p),
+    network_switch:
+      t("network switch") +
+      (Number(p.offline_s) ? ", " + t("offline {s} s", { s: p.offline_s }) + (p.browser_offline ? " " + t("(browser too)") : "") : "") +
+      (Number(p.after_latency_ms) >= 0 ? ", " + t("then {ms} ms", { ms: p.after_latency_ms }) : ""),
   };
   const methods = r.methods.length ? r.methods.join(",") : t("all");
   const hits = r.max_hits
@@ -323,6 +333,18 @@ function summary(r: Rule): string {
           </div>
           <small>{{ t("0 = only this request.") }}</small>
         </template>
+        <template v-else-if="editing.action === 'network_switch'">
+          <small>{{ t("Triggers when the response of a matching request arrives: the server has processed the request, the app never gets the answer.") }}</small>
+          <div class="field inline">
+            <span>{{ t("No network for (s)") }}</span><input v-model.number="editing.params.offline_s" type="number" min="0" step="0.5" />
+          </div>
+          <small>{{ t("Meanwhile new requests to all hosts fail at once. 0 = the new network is there right away.") }}</small>
+          <label class="check"><input v-model="editing.params.browser_offline" type="checkbox" /> {{ t("Test browser offline meanwhile (navigator.onLine, offline/online events; Chromium started by PostScope)") }}</label>
+          <div class="field inline">
+            <span>{{ t("Latency afterwards (ms)") }}</span><input v-model.number="editing.params.after_latency_ms" type="number" min="-1" />
+          </div>
+          <small>{{ t("-1 = unchanged. Otherwise the running packet simulation profile (or the Chromium throttling) gets this latency, e.g. 40 → 150 for Wi-Fi → LTE.") }}</small>
+        </template>
         <template v-else-if="editing.action === 'block'">
           <small>{{ t("The browser sees a connection error.") }}</small>
         </template>
@@ -335,6 +357,10 @@ function summary(r: Rule): string {
             </select>
             <input v-model.number="editing.params.value" type="number" min="0" />
           </div>
+          <label class="check"><input v-model="editing.params.abort" type="checkbox" /> {{ t("Abort the download (cut the connection)") }}</label>
+          <small>{{ editing.params.abort
+            ? t("The full length is announced, the first part is sent, then the connection is cut: the browser sees a network error (ERR_CONTENT_LENGTH_MISMATCH), like a download breaking off.")
+            : t("The browser gets a complete, shorter response (Content-Length adjusted).") }}</small>
         </template>
         <template v-if="['drop_response', 'cut_upload'].includes(editing.action) && Number(editing.params.outage_s) > 0">
           <div class="field inline">
@@ -342,11 +368,14 @@ function summary(r: Rule): string {
             <select v-model="editing.params.outage_mode">
               <option value="silent">{{ t("dead zone: everything hangs") }}</option>
               <option value="reset">{{ t("connection errors at once") }}</option>
+              <option value="offline">{{ t("flight mode: browser offline") }}</option>
             </select>
           </div>
           <small>{{ editing.params.outage_mode === "reset"
             ? t("New requests fail at once and open WebSockets are cut, like WiFi switched off. The app usually shows its network warning right away.")
-            : t("New requests, responses and WebSocket messages hang until the outage is over and then go on, like in a real dead zone. Tests the app's own timeouts and heartbeats.") }}</small>
+            : editing.params.outage_mode === "offline"
+              ? t("Like connection errors, and the test browser itself goes offline for the duration: navigator.onLine is false, the page gets the offline and online events. Needs Chromium started by PostScope.")
+              : t("New requests, responses and WebSocket messages hang until the outage is over and then go on, like in a real dead zone. Tests the app's own timeouts and heartbeats.") }}</small>
           <div class="field inline">
             <span>{{ t("Outage affects") }}</span>
             <select v-model="editing.params.outage_scope">

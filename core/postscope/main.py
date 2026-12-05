@@ -46,6 +46,8 @@ class Core:
         self.netsim.on_changed = self._netsim_changed
         self.rules.stream_limit = self.stream_limit
         self.rules.stream_requests = self.stream_request_limit
+        self.rules.on_offline = self.throttle.offline_for
+        self.rules.on_latency = self._switch_latency
         self.master: DumpMaster | None = None
         self.proxy_running = False
         self.proxy_error: str | None = None
@@ -78,6 +80,17 @@ class Core:
         if th.backend == "netem" and (not self.netsim.running or self.netsim.profile != th.netem_profile):
             if not self.netsim.starting:
                 await th.set_packet("off", None)
+
+    async def _switch_latency(self, ms: float) -> None:
+        """Network switch rule: the new network has another latency. Changes the running packet
+        simulation profile, otherwise the Chromium throttling; without either nothing happens."""
+        try:
+            if self.netsim.running and self.netsim.profile:
+                await self.netsim.apply({**self.netsim.profile, "latency_ms": ms})
+            elif self.throttle.conditions is not None and self.throttle.backend == "cdp":
+                await self.throttle.set(self.throttle.preset, {**self.throttle.conditions, "latency": ms})
+        except Exception:  # noqa: BLE001 - a failed switch must not break the proxy
+            log.exception("network switch: latency change failed")
 
     def proxy_mode(self, port: int | None = None) -> str:
         """mitmproxy mode spec: regular, or upstream (corporate proxy) when configured."""
