@@ -11,7 +11,7 @@ const ACTIONS: { value: RuleAction; label: string; hint: string }[] = [
   { value: "block", label: "Block", hint: "Cut the connection, the browser sees a network error. The server doesn't get the request." },
   { value: "respond", label: "Own response", hint: "Answer directly from PostScope, the server doesn't get the request." },
   { value: "delay", label: "Delay", hint: "Hold the request before forwarding it or the response before delivering it." },
-  { value: "bandwidth", label: "Bandwidth", hint: "Simulate a slow line: the body is held back for size ÷ rate and then delivered in one piece. For real progressive loading: \"Network: …\" at the top (Chromium)." },
+  { value: "bandwidth", label: "Bandwidth", hint: "Simulate a slow line: the body is held back for size ÷ rate and then delivered in one piece. For real progressive loading: \"Network: …\" at the top; for a single slow server on Linux: Packet sim → Single hosts." },
   { value: "fail", label: "Failure rate", hint: "Some of the requests fail (randomly)." },
   { value: "drop_response", label: "Drop response", hint: "The server gets and processes the request, but its response never reaches the browser (e.g. a POST without OK). Disconnect immediately or hang until a timeout." },
   { value: "truncate", label: "Truncate response", hint: "The response body is cut off: as an aborted download (network error in the browser) or as a complete but shorter response." },

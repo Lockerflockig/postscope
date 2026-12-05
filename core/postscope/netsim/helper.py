@@ -4,6 +4,8 @@ It connects back to the core (127.0.0.1:<port>, authenticated with a one-time to
 accepts these commands, one JSON object per line:
   {"cmd": "apply", "profile": {...}}   set up or change the simulation
   {"cmd": "stop"}                      remove everything and exit
+  {"cmd": "host_ip", "slot": i, "ip": "..."}  route the core's traffic to/from that address through
+                                       the band of host entry i (reply {"ok": bool})
 It schedules the outages itself and reports {"event": "outage", "active": bool, "seconds": s}.
 With a trace or drift in the profile it changes the qdiscs every step and reports the current
 values at most once a second: {"event": "values", "values": {rate_kbit, rate_up_kbit, latency_ms, loss_pct}}.
@@ -60,6 +62,7 @@ class _DryNetem(LinuxNetem):
         self.egress, self.ingress = "dry-run", "dry-run"
         print(f"DRY setup pid={self.pid} ifaces={self.ifaces}", flush=True)
         self.active = True
+        self.hosts_ok, self.hosts = True, profile.get("hosts") or []
         self.apply(profile)
 
     def sync_ports(self) -> None:
@@ -173,6 +176,12 @@ def helper_main(port: int, token: str, pid: int, dry_run: bool = False) -> int:
                 if msg.get("cmd") == "stop":
                     stop = True
                     break
+                if msg.get("cmd") == "host_ip":
+                    try:
+                        send({"ok": net.add_host_ip(int(msg.get("slot")), str(msg.get("ip")))})
+                    except Exception as e:  # noqa: BLE001 - invalid address, tc failed
+                        send({"ok": False, "error": str(e)})
+                    continue
                 if msg.get("cmd") == "apply":
                     set_language(msg.get("lang"))
                     try:

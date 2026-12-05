@@ -277,8 +277,8 @@ export const de: Record<string, string> = {
   "Hold the request before forwarding it or the response before delivering it.":
     "Request vor dem Weiterleiten oder Response vor dem Ausliefern anhalten.",
   Bandwidth: "Bandbreite",
-  'Simulate a slow line: the body is held back for size ÷ rate and then delivered in one piece. For real progressive loading: "Network: …" at the top (Chromium).':
-    "Langsame Leitung simulieren: Body wird Größe ÷ Rate zurückgehalten und dann am Stück geliefert. Für echtes, progressives Laden: „Netz: …“ oben (Chromium).",
+  'Simulate a slow line: the body is held back for size ÷ rate and then delivered in one piece. For real progressive loading: "Network: …" at the top; for a single slow server on Linux: Packet sim → Single hosts.':
+    "Langsame Leitung simulieren: Body wird Größe ÷ Rate zurückgehalten und dann am Stück geliefert. Für echtes, progressives Laden: „Netz: …“ oben; für einen einzelnen langsamen Server unter Linux: Paketsim. → Einzelne Hosts.",
   "Failure rate": "Ausfallrate",
   "Some of the requests fail (randomly).": "Ein Teil der Requests schlägt fehl (zufällig).",
   "Drop response": "Antwort verwerfen",
@@ -449,6 +449,22 @@ export const de: Record<string, string> = {
 
   // ---------- cut upload ----------
   "Cut upload": "Upload abbrechen",
+  "Single hosts":
+    "Einzelne Hosts",
+  "Host":
+    "Host",
+  "Round trip (ms)":
+    "Round-Trip (ms)",
+  "Jitter (ms)":
+    "Jitter (ms)",
+  "Loss (%)":
+    "Verlust (%)",
+  "Remove":
+    "Entfernen",
+  "Traffic to these hosts gets their own values instead of the general ones (bandwidth 0 = unlimited); outages, buffer, bursts and the radio wake-up still apply. * and ? are wildcards (*.cdn.example.net). Works per server address: everything else on the same address is affected too. Linux with nftables only; not through an upstream proxy.":
+    "Verkehr zu diesen Hosts bekommt eigene Werte statt der allgemeinen (Bandbreite 0 = unbegrenzt); Ausfälle, Puffer, Bursts und das Aufwachen des Funkmoduls gelten weiter. * und ? sind Platzhalter (*.cdn.example.net). Wirkt pro Server-Adresse: Alles andere auf derselben Adresse ist mitbetroffen. Nur Linux mit nftables; nicht über einen Upstream-Proxy.",
+  "Not active on this system: needs nftables with cgroup matching (the status shows \"hosts: no\").":
+    "Auf diesem System nicht aktiv: braucht nftables mit cgroup-Abgleich (der Status zeigt „hosts: no“).",
   "Durations with a long tail (mostly short, now and then close to the maximum)":
     "Dauern mit langem Schwanz (meist kurz, ab und zu fast das Maximum)",
   "Radio wake-up":

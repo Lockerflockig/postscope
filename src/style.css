@@ -274,6 +274,9 @@ button.rec.on { background: var(--err); color: #fff; }
 .au-cfg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px 12px; }
 .au-cfg label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--dim); }
 .au-cfg input { width: 100%; box-sizing: border-box; }
+.ns-host { display: grid; grid-template-columns: 2fr repeat(5, 1fr) auto; gap: 6px; align-items: end; margin-bottom: 6px; }
+.ns-host label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--dim); }
+.ns-host input { width: 100%; box-sizing: border-box; }
 .au-run { border-bottom: 1px solid var(--line); }
 .au-run-head { cursor: pointer; padding: 4px 2px; }
 .au-run-head.ok { color: var(--ok); } .au-run-head.error { color: var(--err); } .au-run-head.stopped, .au-run-head.running { color: var(--warn); }

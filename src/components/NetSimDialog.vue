@@ -3,14 +3,15 @@ import { computed, onBeforeUnmount, reactive, ref } from "vue";
 import { api } from "../api";
 import { t } from "../i18n";
 import { run, state } from "../state";
-import type { NetSimProfile, NetSimStatus } from "../types";
+import type { NetSimHost, NetSimProfile, NetSimStatus } from "../types";
 
 const EMPTY: NetSimProfile = {
   latency_ms: 0, jitter_ms: 0, loss_pct: 0, burst: false, burst_len: 3, dup_pct: 0, reorder_pct: 0, rate_kbit: 0,
   rate_up_kbit: 0, keep_order: true, slot_ms: 0, buffer_ms: 1000, vary_pct: 0, vary_every_s: 1, trace: null,
   outage_every_min_s: 0, outage_every_max_s: 0, outage_min_s: 0, outage_max_s: 0, outage_longtail: false,
-  wake_idle_s: 0, wake_ms: 0,
+  wake_idle_s: 0, wake_ms: 0, hosts: [],
 };
+const MAX_HOSTS = 4;
 const PRESET_LABELS: Record<string, string> = {
   light: "Slightly bad",
   mobile_weak: "Weak mobile",
@@ -29,8 +30,23 @@ const outageText = computed(() => (state.netsim.outage_left_s > 0 ? t("Outage ac
 
 function preset(name: string) {
   const pr = state.netsim.presets[name] ?? {};
+  const hosts = p.hosts; // host entries belong to the app under test, not to the network preset
   Object.assign(p, EMPTY, { rate_up_kbit: pr.rate_kbit ?? 0 }, pr);
+  p.hosts = hosts;
 }
+
+// ---------- single hosts ----------
+function addHost() {
+  if (p.hosts.length >= MAX_HOSTS) return;
+  const h: NetSimHost = { pattern: "", latency_ms: 600, jitter_ms: 0, loss_pct: 0, rate_kbit: 200, rate_up_kbit: 100 };
+  p.hosts = [...p.hosts, h];
+}
+
+function removeHost(i: number) {
+  p.hosts = p.hosts.filter((_, j) => j !== i);
+}
+
+const hostsUnsupported = computed(() => state.netsim.running && state.netsim.mode.includes("hosts: no") && p.hosts.length > 0);
 
 // ---------- recorded traces ----------
 // CSV: one line per step "down_kbit, up_kbit, rtt_ms, loss_pct" (empty = keep the profile value).
@@ -212,6 +228,21 @@ async function stop() {
             <label>{{ t("Wake-up delay (ms)") }} <input v-model.number="p.wake_ms" type="number" min="0" step="100" /></label>
           </div>
           <small class="dim">{{ t("A mobile radio goes to sleep after a few seconds without traffic; the first packets afterwards wait until it is connected again (typically 0.1–2 s). Detected from the real packets, so it also hits a server push or WebSocket message after a pause.") }}</small>
+        </fieldset>
+        <fieldset>
+          <legend>{{ t("Single hosts") }}</legend>
+          <div v-for="(h, i) in p.hosts" :key="i" class="ns-host">
+            <label>{{ t("Host") }} <input v-model.trim="h.pattern" class="mono" placeholder="api.example.com" /></label>
+            <label>{{ t("Round trip (ms)") }} <input v-model.number="h.latency_ms" type="number" min="0" /></label>
+            <label>{{ t("Jitter (ms)") }} <input v-model.number="h.jitter_ms" type="number" min="0" /></label>
+            <label>{{ t("Loss (%)") }} <input v-model.number="h.loss_pct" type="number" min="0" max="100" step="0.1" /></label>
+            <label>↓ kbit/s <input v-model.number="h.rate_kbit" type="number" min="0" /></label>
+            <label>↑ kbit/s <input v-model.number="h.rate_up_kbit" type="number" min="0" /></label>
+            <button class="small" :title="t('Remove')" @click="removeHost(i)">✕</button>
+          </div>
+          <button v-if="p.hosts.length < 4" class="small" @click="addHost">＋ {{ t("Host") }}</button>
+          <small class="dim">{{ t("Traffic to these hosts gets their own values instead of the general ones (bandwidth 0 = unlimited); outages, buffer, bursts and the radio wake-up still apply. * and ? are wildcards (*.cdn.example.net). Works per server address: everything else on the same address is affected too. Linux with nftables only; not through an upstream proxy.") }}</small>
+          <small v-if="hostsUnsupported" class="st-err small-info">{{ t("Not active on this system: needs nftables with cgroup matching (the status shows \"hosts: no\").") }}</small>
         </fieldset>
 
         <div class="au-bar">

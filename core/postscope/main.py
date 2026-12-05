@@ -18,6 +18,7 @@ from .capture import Capture
 from .config import APP_NAME, VERSION, Config, default_data_dir
 from .i18n import set_language
 from .netsim import NetSim
+from .netsim.manager import HostRouting
 from .intercept import Interceptor
 from .lan import LanGuard
 from .rules import Rules
@@ -130,6 +131,7 @@ class Core:
         # LAN guard first (drops foreign clients), then rules: captured flows show the
         # manipulated result and which rules fired
         self.master.addons.add(LanGuard(self.config))
+        self.master.addons.add(HostRouting(self.netsim))  # host entries of the packet simulation
         self.master.addons.add(self.rules)
         capture = Capture(self.config, self.store, self.hub.broadcast)
         self.rules.capture_now = capture.request

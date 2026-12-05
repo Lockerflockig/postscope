@@ -289,6 +289,17 @@ export interface NetSimProfile {
   outage_longtail: boolean; // durations mostly short, now and then long (bounded Pareto)
   wake_idle_s: number; // radio wake-up: after this many idle seconds …
   wake_ms: number; // … the first packets wait this long (0 = off)
+  hosts: NetSimHost[]; // single hosts with their own values (Linux, nft-cgroup)
+}
+
+/** Host entry of the packet simulation: traffic to matching hosts gets these values instead. */
+export interface NetSimHost {
+  pattern: string; // host name, * and ? as wildcards, e.g. api.example.com or *.cdn.example.net
+  latency_ms: number;
+  jitter_ms: number;
+  loss_pct: number;
+  rate_kbit: number;
+  rate_up_kbit: number;
 }
 
 /** points: [down_kbit, up_kbit, rtt_ms, loss_pct], -1 = keep the profile value */

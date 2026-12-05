@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import secrets
+import socket
 import sys
 import time
 from pathlib import Path
@@ -20,11 +21,13 @@ from typing import Awaitable, Callable
 
 from ..i18n import language, tr
 from .linux import check_available
-from .profile import PRESETS, normalize
+from .profile import PRESETS, host_slot, normalize
 
 log = logging.getLogger("postscope.netsim")
 Broadcast = Callable[[dict], Awaitable[None]]
 CONNECT_TIMEOUT_S = 120  # time to type the password
+HOST_ROUTE_TIMEOUT_S = 2.0  # a connection to a host entry waits at most this long for its filter
+HOST_RESOLVE_EVERY_S = 60.0
 
 
 def _dry_run() -> bool:
@@ -52,6 +55,9 @@ class NetSim:
         self._replies: asyncio.Queue[dict] = asyncio.Queue()
         self._reader: asyncio.Task | None = None
         self._lock = asyncio.Lock()
+        self._io_lock = asyncio.Lock()  # one request/reply with the helper at a time
+        self._host_known: set[tuple[int, str]] = set()  # (host entry, address) already routed
+        self._host_resolved: dict[tuple[int, str], float] = {}  # (entry, name) -> resolved at (no lookup per connection)
 
     # ---------- status ----------
     def missing(self) -> list[str]:
@@ -190,13 +196,54 @@ class NetSim:
         self.radio_asleep = False
         self.outage_until = None
         self._writer = None
+        self._host_known.clear()
+        self._host_resolved.clear()
         await self.changed()
 
     async def _send(self, obj: dict) -> dict:
-        assert self._writer is not None
-        self._writer.write((json.dumps(obj) + "\n").encode())
-        await self._writer.drain()
-        return await asyncio.wait_for(self._replies.get(), 30)
+        async with self._io_lock:
+            assert self._writer is not None
+            self._writer.write((json.dumps(obj) + "\n").encode())
+            await self._writer.drain()
+            return await asyncio.wait_for(self._replies.get(), 30)
+
+    # ---------- host entries ----------
+    async def route_host(self, address: tuple | None, peername: tuple | None = None) -> None:
+        """A connection of the core to `address` (host, port) is about to open (peername None:
+        resolve the name first, so the handshake already goes through the host band) or just
+        opened (peername = the address actually used). Reports new addresses to the helper."""
+        prof = self.profile
+        if not address or not self.running or self.starting or not prof or not prof.get("hosts") or self._writer is None:
+            return
+        host, port = str(address[0]), int(address[1] or 443)
+        slot = host_slot(prof, host)
+        if slot is None:
+            return
+        if peername:
+            ips = {str(peername[0])}
+        elif time.time() - self._host_resolved.get((slot, host), 0.0) < HOST_RESOLVE_EVERY_S:
+            return  # resolved a moment ago; a new address still shows up in server_connected
+        else:
+            self._host_resolved[(slot, host)] = time.time()
+            try:
+                infos = await asyncio.wait_for(asyncio.get_running_loop().getaddrinfo(
+                    host, port, type=socket.SOCK_STREAM), HOST_ROUTE_TIMEOUT_S)
+                ips = {str(i[4][0]) for i in infos}
+            except (OSError, asyncio.TimeoutError):
+                return  # mitmproxy reports the failure; server_connected catches the address later
+        for ip in sorted(ips):
+            ip = ip.split("%", 1)[0]  # IPv6 scope
+            if (slot, ip) in self._host_known:
+                continue
+            try:
+                reply = await asyncio.wait_for(self._send({"cmd": "host_ip", "slot": slot, "ip": ip}), HOST_ROUTE_TIMEOUT_S)
+            except (asyncio.TimeoutError, OSError, AssertionError) as e:
+                log.warning("host entry %s: %s not routed: %r", host, ip, e)
+                continue
+            if reply.get("ok"):
+                self._host_known.add((slot, ip))
+            else:
+                log.warning("host entry %s: %s not routed: %s", host, ip, reply.get("error") or "not supported")
 
     # ---------- API ----------
     async def apply(self, profile: dict) -> dict:
@@ -218,6 +265,9 @@ class NetSim:
                     self.starting = False
             self.current = None
             self.radio_asleep = False
+            if self.profile is None or prof.get("hosts") != self.profile.get("hosts"):
+                self._host_known.clear()  # the helper drops its filters as well
+                self._host_resolved.clear()
             reply = await self._send({"cmd": "apply", "profile": prof, "lang": language()})
             if not reply.get("ok"):
                 self.error = reply.get("error")
@@ -254,3 +304,18 @@ class NetSim:
         self.outage_until = None
         self.current = None
         self.radio_asleep = False
+        self._host_known.clear()
+        self._host_resolved.clear()
+
+
+class HostRouting:
+    """mitmproxy addon: reports the server addresses of host entries to the packet simulation."""
+
+    def __init__(self, netsim: NetSim):
+        self.netsim = netsim
+
+    async def server_connect(self, data) -> None:  # noqa: ANN001 - mitmproxy hook data
+        await self.netsim.route_host(data.server.address)
+
+    async def server_connected(self, data) -> None:  # noqa: ANN001
+        await self.netsim.route_host(data.server.address, data.server.peername)

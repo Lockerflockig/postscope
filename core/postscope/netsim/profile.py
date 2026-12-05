@@ -1,8 +1,10 @@
 """Packet-level network simulation profiles (Linux tc netem)."""
 from __future__ import annotations
 
+import fnmatch
 import math
 import random
+import re
 from typing import Any
 
 # Values are for the whole round trip; the Linux backend splits latency/jitter over both directions.
@@ -38,6 +40,10 @@ DEFAULT: dict[str, Any] = {
     # either direction wait wake_ms extra; 0 = off
     "wake_idle_s": 0.0,
     "wake_ms": 0,
+    # single hosts with their own values (Linux, nft-cgroup mode): [{"pattern": "api.example.com",
+    # "latency_ms", "jitter_ms", "loss_pct", "rate_kbit", "rate_up_kbit"}], at most MAX_HOSTS.
+    # Traffic to these hosts gets these values instead of the ones above (the rest still applies)
+    "hosts": [],
 }
 
 PRESETS: dict[str, dict[str, Any]] = {
@@ -96,6 +102,9 @@ def normalize(p: dict | None) -> dict:
         if k == "trace":
             out[k] = normalize_trace(v)
             continue
+        if k == "hosts":
+            out[k] = normalize_hosts(v)
+            continue
         if isinstance(DEFAULT[k], bool):
             out[k] = bool(v)
             continue
@@ -112,6 +121,56 @@ def normalize(p: dict | None) -> dict:
         out["outage_every_max_s"] = out["outage_every_min_s"]
     if out["outage_max_s"] < out["outage_min_s"]:
         out["outage_max_s"] = out["outage_min_s"]
+    return out
+
+
+MAX_HOSTS = 4
+HOST_KEYS = ("latency_ms", "jitter_ms", "loss_pct", "rate_kbit", "rate_up_kbit")
+_HOST_PATTERN = re.compile(r"^[a-z0-9*?.:\[\]-]{1,253}$")
+
+
+def normalize_hosts(v: Any) -> list[dict]:
+    """Host entries (values end up in root-run commands: numbers only, patterns only matched in the core)."""
+    out: list[dict] = []
+    if not isinstance(v, list):
+        return out
+    for h in v:
+        if not isinstance(h, dict):
+            continue
+        pattern = str(h.get("pattern") or "").strip().lower()
+        if not _HOST_PATTERN.match(pattern):
+            continue
+        entry: dict[str, Any] = {"pattern": pattern}
+        for k in HOST_KEYS:
+            try:
+                f = float(h.get(k) or 0)
+            except (TypeError, ValueError):
+                f = 0.0
+            lo, hi = _LIMITS[k]
+            f = min(max(f if f == f else 0.0, lo), hi)
+            entry[k] = int(f) if isinstance(DEFAULT[k], int) else round(f, 3)
+        out.append(entry)
+        if len(out) >= MAX_HOSTS:
+            break
+    return out
+
+
+def host_slot(p: dict, hostname: str) -> int | None:
+    """Index of the first host entry whose pattern matches the host name (or IP), None = none."""
+    name = (hostname or "").lower().rstrip(".")
+    for i, h in enumerate(p.get("hosts") or []):
+        if fnmatch.fnmatchcase(name, h["pattern"]):
+            return i
+    return None
+
+
+def host_profile(p: dict, h: dict | None) -> dict:
+    """Profile for a host band: the host's values over the (current) general ones. The radio
+    wake-up extra applies to every band."""
+    if not h:
+        return p
+    out = {**p, **{k: h[k] for k in HOST_KEYS}}
+    out["latency_ms"] += 2 * int(p.get("wake_extra_ms") or 0)
     return out
 
 
@@ -184,7 +243,7 @@ class Radio:
         """Profile with the wake-up latency added (profile latency is round trip: +2x = +ms per direction)."""
         if not self.extra_ms:
             return p
-        return {**p, "latency_ms": p["latency_ms"] + 2 * self.extra_ms}
+        return {**p, "latency_ms": p["latency_ms"] + 2 * self.extra_ms, "wake_extra_ms": self.extra_ms}
 
 
 MAX_TRACE_POINTS = 36_000  # 1 hour at 100 ms

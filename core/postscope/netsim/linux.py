@@ -28,6 +28,7 @@ it also runs at start (leftovers after a crash).
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import math
 import os
@@ -36,6 +37,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..i18n import tr
+from .profile import MAX_HOSTS, host_profile
 
 MARK = "0x5053"
 MARK_REPLY = "0x5054"  # replies of local servers on lo (download direction there)
@@ -48,7 +50,11 @@ IPT_COMMENT = "postscope-netem"
 # only connections the core opened (not browser/LAN device -> PostScope)
 XT_MATCH = ["-m", "cgroup", "--path", CGROUP, "-m", "conntrack", "--ctdir", "ORIGINAL",
             "-m", "comment", "--comment", IPT_COMMENT]
-# 4 bands: 1-3 like the default prio qdisc, band 4 only via our filters
+# bands 1-3 like the default prio qdisc, band 4 (netem 40:) only via our filters; on the
+# interfaces and the ifb also one band per host entry: band 5+i, netem (5+i)0:
+HOST_BANDS = [(f"1:{5 + i}", f"{5 + i}0:") for i in range(MAX_HOSTS)]
+FW_PRIO = "5"  # the mark filter; host filters (prio 2 = IPv4, 3 = IPv6) are checked before it
+HOST_PRIO_V4, HOST_PRIO_V6 = "2", "3"
 PRIOMAP = "1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1".split()
 SEARCH_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 PORT_PRIO_V4, PORT_PRIO_V6 = "10", "11"
@@ -204,12 +210,16 @@ class LinuxNetem:
         self.ingress = ""  # connmark | ports
         self.ports: dict[int, int] = {}  # port -> filter handle
         self._next_handle = 100
+        self.hosts_ok = False  # host bands work (needs the connection marks on both directions)
+        self.host_ips: list[set[str]] = [set() for _ in range(MAX_HOSTS)]
+        self.hosts: list[dict] = []  # host entries of the profile the filters belong to
 
     @property
     def mode(self) -> str:
         local = "lo: " + ("yes" if self.lo else "no")
         skipped = f", skipped: {', '.join(self.skipped)}" if self.skipped else ""
-        return f"out: {self.egress}, in: {self.ingress}, {local}{skipped}"
+        hosts = ", hosts: " + ("yes" if self.hosts_ok else "no")
+        return f"out: {self.egress}, in: {self.ingress}, {local}{hosts}{skipped}"
 
     # ---------- discovery ----------
     def default_interfaces(self) -> list[str]:
@@ -322,18 +332,29 @@ class LinuxNetem:
             self.run(["ip", "link", "add", IFB, "type", "ifb"], None, True)
             self.run(["ip", "link", "set", IFB, "up"], None, True)
             for dev in [*self.ifaces, IFB]:
-                self.run(["tc", "qdisc", "add", "dev", dev, "root", "handle", "1:", "prio", "bands", "4", "priomap", *PRIOMAP], None, True)
+                direction = "down" if dev == IFB else "up"
+                self.run(["tc", "qdisc", "add", "dev", dev, "root", "handle", "1:", "prio", "bands",
+                          str(4 + MAX_HOSTS), "priomap", *PRIOMAP], None, True)
                 self.run(["tc", "qdisc", "add", "dev", dev, "parent", "1:4", "handle", "40:", "netem",
-                          *netem_args(profile, direction="down" if dev == IFB else "up")], None, True)
+                          *netem_args(profile, direction=direction)], None, True)
+                hosts = profile.get("hosts") or []
+                for i, (parent, handle) in enumerate(HOST_BANDS):
+                    self.run(["tc", "qdisc", "add", "dev", dev, "parent", parent, "handle", handle, "netem",
+                              *netem_args(host_profile(profile, hosts[i] if i < len(hosts) else None), direction=direction)],
+                             None, True)
                 # other traffic keeps fair queuing / AQM like with the default qdisc (optional)
                 for band in ("1", "2", "3"):
                     self.run(["tc", "qdisc", "add", "dev", dev, "parent", f"1:{band}", "handle", f"{band}0:", "fq_codel"], None, False)
             if self.egress != "ports":
                 for dev in self.ifaces:
-                    self.run(["tc", "filter", "add", "dev", dev, "parent", "1:", "protocol", "all", "prio", "1",
+                    self.run(["tc", "filter", "add", "dev", dev, "parent", "1:", "protocol", "all", "prio", FW_PRIO,
                               "handle", MARK, "fw", "flowid", "1:4"], None, True)
             self._setup_ingress()
             self._setup_loopback(profile)
+            # host bands tell the core's packets apart by mark + address: both directions need the mark
+            self.hosts_ok = self.egress == "nft-cgroup" and self.ingress == "connmark"
+            self.hosts = profile.get("hosts") or []
+            self.host_ips = [set() for _ in range(MAX_HOSTS)]
         except Exception:
             self.cleanup(quiet=True)
             raise
@@ -391,7 +412,7 @@ class LinuxNetem:
                 ok = ok and self._ok(["tc", "qdisc", "add", "dev", dev, "handle", "ffff:", "ingress"])
                 ok = ok and self._ok(["tc", "filter", "add", "dev", dev, "parent", "ffff:", "protocol", "all", "prio", "1",
                                       "matchall", "action", "connmark", "action", "mirred", "egress", "redirect", "dev", IFB])
-            if ok and self._ok(["tc", "filter", "add", "dev", IFB, "parent", "1:", "protocol", "all", "prio", "1",
+            if ok and self._ok(["tc", "filter", "add", "dev", IFB, "parent", "1:", "protocol", "all", "prio", FW_PRIO,
                                 "handle", MARK, "fw", "flowid", "1:4"]):
                 self.ingress = "connmark"
                 return
@@ -439,13 +460,59 @@ class LinuxNetem:
     def apply(self, profile: dict, outage: bool = False) -> None:
         """Change the running netem qdiscs (one tc process for all devices: called up to 10x/s
         while a trace or drift runs)."""
-        targets = [(dev, "1:4", "40:", "down" if dev == IFB else "up") for dev in [*self.ifaces, IFB]]
+        targets = [(dev, "1:4", "40:", "down" if dev == IFB else "up", profile) for dev in [*self.ifaces, IFB]]
+        hosts = profile.get("hosts") or []
+        for dev in [*self.ifaces, IFB]:
+            for i, (parent, handle) in enumerate(HOST_BANDS):
+                hp = host_profile(profile, hosts[i] if i < len(hosts) else None)
+                targets.append((dev, parent, handle, "down" if dev == IFB else "up", hp))
         if self.lo:
-            targets += [(LO, "1:4", "40:", "up"), (LO, "1:5", "50:", "down")]
+            targets += [(LO, "1:4", "40:", "up", profile), (LO, "1:5", "50:", "down", profile)]
         lines = [" ".join(["qdisc", "change", "dev", dev, "parent", parent, "handle", handle, "netem",
-                           *netem_args(profile, outage, direction)])
-                 for dev, parent, handle, direction in targets]
+                           *netem_args(p, outage, direction)])
+                 for dev, parent, handle, direction, p in targets]
         self.run(["tc", "-batch", "-"], "\n".join(lines) + "\n", True)
+        if self.hosts_ok and hosts != self.hosts:
+            # other host entries: the known addresses belonged to the old patterns
+            # (-force: deleting a filter priority that has no filters yet is fine)
+            self.hosts = hosts
+            self.host_ips = [set() for _ in range(MAX_HOSTS)]
+            self.run(["tc", "-force", "-batch", "-"], "\n".join(self._host_filter_lines(clear=True)) + "\n", False)
+
+    # ---------- host bands ----------
+    def _host_filter_lines(self, clear: bool = False, only: tuple[int, str] | None = None) -> list[str]:
+        """Filters "core packet (mark) to/from this address -> band of the host entry"."""
+        lines: list[str] = []
+        devs = [*self.ifaces, IFB]
+        if clear:
+            # -force batch: deleting a filter priority that has no filters yet is fine
+            lines += [f"filter del dev {dev} parent 1: protocol {proto} prio {prio}"
+                      for dev in devs for proto, prio in (("ip", HOST_PRIO_V4), ("ipv6", HOST_PRIO_V6))]
+        pairs = [only] if only else [(i, ip) for i, ips in enumerate(self.host_ips) for ip in sorted(ips)]
+        for slot, ip in pairs:
+            addr = ipaddress.ip_address(ip)
+            v6 = addr.version == 6
+            proto, prio, sel, bits = ("ipv6", HOST_PRIO_V6, "ip6", 128) if v6 else ("ip", HOST_PRIO_V4, "ip", 32)
+            for dev in devs:
+                side = "src" if dev == IFB else "dst"  # ifb: download, the host is the sender
+                lines.append(f"filter add dev {dev} parent 1: protocol {proto} prio {prio} u32 "
+                             f"match mark {MARK} 0xffffffff match {sel} {side} {addr}/{bits} flowid {HOST_BANDS[slot][0]}")
+        return lines
+
+    def add_host_ip(self, slot: int, ip: str) -> bool:
+        """Send the core's traffic to/from `ip` through the band of host entry `slot`.
+        Validated here (root): slot within range, ip a plain IPv4/IPv6 address."""
+        if not self.active or not self.hosts_ok or not (0 <= slot < min(MAX_HOSTS, len(self.hosts))):
+            return False
+        addr = ipaddress.ip_address(ip)
+        if getattr(addr, "ipv4_mapped", None):
+            addr = addr.ipv4_mapped
+        ip = str(addr)
+        if any(ip in s for s in self.host_ips):
+            return True  # first entry wins, like host_slot()
+        self.host_ips[slot].add(ip)
+        self.run(["tc", "-force", "-batch", "-"], "\n".join(self._host_filter_lines(only=(slot, ip))) + "\n", True)
+        return True
 
     def packet_count(self) -> int | None:
         """Packets that entered the core's netem bands so far (sent + queued + dropped, all devices).
@@ -459,7 +526,7 @@ class LinuxNetem:
             return None
         total = 0
         for q in data:
-            if q.get("kind") == "netem" and q.get("handle") in ("40:", "50:"):
+            if q.get("kind") == "netem" and q.get("handle") in ("40:", *(h for _, h in HOST_BANDS)):
                 total += int(q.get("packets") or 0) + int(q.get("qlen") or 0) + int(q.get("drops") or 0)
         return total
 
@@ -508,6 +575,8 @@ class LinuxNetem:
                     errors.append(f"cgroup {cg}: {e}")
         self.active = False
         self.lo = False
+        self.hosts_ok = False
+        self.host_ips = [set() for _ in range(MAX_HOSTS)]
         self.ports.clear()
         # first cleanup at setup runs before a method was chosen: keep "" so all methods get removed
         if not quiet:
