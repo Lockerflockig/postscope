@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "PostScope"
-VERSION = "0.2.3"
+VERSION = "0.2.4"
 
 DEFAULTS: dict[str, Any] = {
     "config_version": 2,  # 2: packet-level presets are the Linux default
