@@ -47,8 +47,14 @@ DEFAULTS: dict[str, Any] = {
         # Chromium: DevTools port for network throttling (127.0.0.1 only). 0 = off
         "cdp_port": 9333,
     },
-    # "Custom" network throttling preset (Chromium via CDP); 0 = unlimited
-    "throttle": {"latency_ms": 300, "down_kbs": 100, "up_kbs": 50},
+    # Network presets in the top bar. "Custom" values: 0 = unlimited.
+    # packet_level (Linux): the presets become packet simulation profiles (tc netem) instead of
+    # Chromium throttling via CDP. Works with every browser; asks for the root password once.
+    "throttle": {"latency_ms": 300, "down_kbs": 100, "up_kbs": 50, "packet_level": False},
+    # Packet simulation (Linux): while it runs, responses larger than stream_min_kb (and those of
+    # unknown length) are passed through while they arrive instead of being buffered, so the
+    # browser sees the slow/lossy server connection. Responses matched by a response rule stay buffered.
+    "netsim": {"stream_responses": True, "stream_min_kb": 256},
     # Repeated requests: same endpoint + same body/query as the previous request
     "repeat": {
         "highlight": True,

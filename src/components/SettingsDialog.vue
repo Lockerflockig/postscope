@@ -142,16 +142,31 @@ async function save() {
             <input v-model.number="s.browser.cdp_port" type="number" min="0" max="65535" />
           </div>
           <small class="dim">{{ t("For \"Network: …\" and automation. 127.0.0.1 only, 0 = off. Applies from the next browser start.") }}</small>
-          <div class="field inline">
-            <span>{{ t("Custom throttling: latency (ms)") }}</span>
-            <input v-model.number="s.throttle.latency_ms" type="number" min="0" />
-          </div>
-          <div class="field inline">
-            <span>{{ t("Download / upload (KB/s, 0 = unlimited)") }}</span>
-            <input v-model.number="s.throttle.down_kbs" type="number" min="0" />
-            <input v-model.number="s.throttle.up_kbs" type="number" min="0" />
-          </div>
         </template>
+      </fieldset>
+
+      <fieldset>
+        <legend>{{ t("Network simulation") }}</legend>
+        <div class="field inline">
+          <span>{{ t("Custom throttling: latency (ms)") }}</span>
+          <input v-model.number="s.throttle.latency_ms" type="number" min="0" />
+        </div>
+        <div class="field inline">
+          <span>{{ t("Download / upload (KB/s, 0 = unlimited)") }}</span>
+          <input v-model.number="s.throttle.down_kbs" type="number" min="0" />
+          <input v-model.number="s.throttle.up_kbs" type="number" min="0" :disabled="s.throttle.packet_level" />
+        </div>
+        <label class="check" :class="{ dim: !state.netsim.available }"><input v-model="s.throttle.packet_level" type="checkbox" :disabled="!state.netsim.available && !s.throttle.packet_level" />
+          {{ t("Network presets as packet simulation (Linux)") }}</label>
+        <small class="dim">{{ state.netsim.available
+          ? t("\"Network: …\" in the top bar then runs via tc netem instead of DevTools: works with every browser and acts on real packets (loss, TCP slow start). Asks for the root password once. Custom: one rate for both directions (download value).")
+          : t("Not available: {what}", { what: state.netsim.missing.join(", ") }) }}</small>
+        <label class="check"><input v-model="s.netsim.stream_responses" type="checkbox" /> {{ t("Pass large responses through while loading (packet simulation)") }}</label>
+        <div v-if="s.netsim.stream_responses" class="field inline">
+          <span>{{ t("From size (KB, 0 = all)") }}</span>
+          <input v-model.number="s.netsim.stream_min_kb" type="number" min="0" />
+        </div>
+        <small class="dim">{{ t("Otherwise PostScope receives each response completely before passing it on, and the browser gets it in one piece. Responses with a response rule stay buffered.") }}</small>
       </fieldset>
 
       <fieldset>

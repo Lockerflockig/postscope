@@ -34,6 +34,8 @@ def _dry_run() -> bool:
 class NetSim:
     def __init__(self, broadcast: Broadcast | None = None):
         self.broadcast = broadcast
+        # called after every change (the core ends network presets that ran in packet mode)
+        self.on_changed: Callable[[], Awaitable[None]] | None = None
         self.profile: dict | None = None
         # profile from an imported scenario: pre-fills the dialog, never started automatically (root)
         self.draft: dict | None = None
@@ -75,6 +77,11 @@ class NetSim:
     async def changed(self) -> None:
         if self.broadcast:
             await self.broadcast({"type": "netsim", "netsim": self.status()})
+        if self.on_changed:
+            try:
+                await self.on_changed()
+            except Exception:  # noqa: BLE001 - a listener must not break the simulation
+                log.exception("netsim listener failed")
 
     # ---------- helper process ----------
     _helper_copy: str | None = None

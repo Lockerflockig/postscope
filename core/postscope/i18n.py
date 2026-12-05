@@ -122,6 +122,9 @@ DE: dict[str, str] = {
         "Paket-Simulation: Das Profil ist im Dialog geladen, dort starten (braucht Root).",
     "browser throttling": "Browser-Drosselung",
     "Browser throttling not applied: {err}": "Browser-Drosselung nicht gesetzt: {err}",
+    "Network preset {name} not applied: packet mode needs root, choose it in the top bar.":
+        "Netz-Vorlage {name} nicht gesetzt: Der Paket-Modus braucht Root, bitte in der Leiste wählen.",
+    "passed through while loading (packet simulation)": "beim Laden durchgereicht (Paket-Simulation)",
     "{n} tests": "{n} Tests",
     # ---------- browser ----------
     "Snap browser detected: the test profile is stored in {path} (snaps can't read hidden folders).":

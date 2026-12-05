@@ -72,6 +72,9 @@ export const de: Record<string, string> = {
   "Network throttling in the Chromium test browser (via DevTools). Loads progressively, like in DevTools.":
     "Netzwerk-Drosselung im Chromium-Testbrowser (über DevTools). Wirkt progressiv wie in den DevTools.",
   "Throttling active in {n} tab(s)": "Drosselung aktiv in {n} Tab(s)",
+  "Network preset runs as packet simulation (tc netem)": "Netz-Vorlage läuft als Paket-Simulation (tc netem)",
+  "Network presets as packet simulation (tc netem): every browser, asks for the root password once.":
+    "Netz-Vorlagen als Paket-Simulation (tc netem): jeder Browser, fragt einmal nach dem Root-Passwort.",
   "Edit held requests/responses": "Angehaltene Requests/Responses bearbeiten",
   "{n} held": "{n} angehalten",
   Rules: "Regeln",
@@ -177,6 +180,14 @@ export const de: Record<string, string> = {
   'For "Network: …" and automation. 127.0.0.1 only, 0 = off. Applies from the next browser start.':
     "Für „Netz: …“ und die Automation. Nur 127.0.0.1, 0 = aus. Wirkt ab dem nächsten Browser-Start.",
   "Custom throttling: latency (ms)": "Eigene Drosselung: Latenz (ms)",
+  "Network simulation": "Netz-Simulation",
+  "Network presets as packet simulation (Linux)": "Netz-Vorlagen als Paket-Simulation (Linux)",
+  "\"Network: …\" in the top bar then runs via tc netem instead of DevTools: works with every browser and acts on real packets (loss, TCP slow start). Asks for the root password once. Custom: one rate for both directions (download value).":
+    "„Netz: …“ in der Leiste läuft dann über tc netem statt DevTools: funktioniert mit jedem Browser und wirkt auf echte Pakete (Verlust, TCP-Slow-Start). Fragt einmal nach dem Root-Passwort. Eigene: eine Rate für beide Richtungen (Download-Wert).",
+  "Pass large responses through while loading (packet simulation)": "Große Antworten beim Laden durchreichen (Paket-Simulation)",
+  "From size (KB, 0 = all)": "Ab Größe (KB, 0 = alle)",
+  "Otherwise PostScope receives each response completely before passing it on, and the browser gets it in one piece. Responses with a response rule stay buffered.":
+    "Sonst empfängt PostScope jede Antwort vollständig, bevor es sie weitergibt, und der Browser bekommt sie in einem Stück. Antworten mit einer Response-Regel bleiben gepuffert.",
   "Download / upload (KB/s, 0 = unlimited)": "Download / Upload (KB/s, 0 = unbegrenzt)",
   Network: "Netzwerk",
   "Proxy port": "Proxy-Port",

@@ -28,6 +28,29 @@ PRESETS: dict[str, dict[str, Any]] = {
     "wifi_busy": {"latency_ms": 40, "jitter_ms": 60, "loss_pct": 1, "dup_pct": 0.5, "reorder_pct": 2},
 }
 
+# Network presets of the top bar in packet mode (see throttle.py for the Chromium values).
+# Chromium's per-request latencies are scaled for whole requests; on packet level the round-trip
+# times of the WebPageTest/Lighthouse profiles are used (Lighthouse factor 3.75).
+THROTTLE_PROFILES: dict[str, dict[str, Any]] = {
+    "offline": {"loss_pct": 100},
+    "slow3g": {"latency_ms": 400, "rate_kbit": 400},
+    "fast3g": {"latency_ms": 150, "rate_kbit": 1440},
+}
+
+
+def throttle_profile(preset: str, custom: dict) -> dict:
+    """netem profile for a network preset; "custom" uses the custom throttle settings
+    (latency as round trip, download rate for both directions: netem has one rate per profile)."""
+    if preset == "custom":
+        try:
+            kbs = float(custom.get("down_kbs") or 0)
+            latency = float(custom.get("latency_ms") or 0)
+        except (TypeError, ValueError):
+            kbs, latency = 0.0, 0.0
+        return normalize({"latency_ms": latency, "rate_kbit": kbs * 8})
+    return normalize(THROTTLE_PROFILES[preset])
+
+
 _LIMITS = {
     "latency_ms": (0, 60_000), "jitter_ms": (0, 60_000), "loss_pct": (0, 100), "burst_len": (1, 1000),
     "dup_pct": (0, 100), "reorder_pct": (0, 100), "rate_kbit": (0, 10_000_000),

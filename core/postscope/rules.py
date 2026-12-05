@@ -5,6 +5,9 @@ Capture addon, so captured flows already show the manipulated result, and the na
 the rules that fired are put into flow.metadata["postscope_rules"] for the UI.
 
 Intercept holds the flow inside the hook (see intercept.py) until the UI decides.
+
+While the packet simulation runs, large responses are streamed (passed through while they
+arrive, see responseheaders) unless a response rule matches: those need the whole body.
 """
 from __future__ import annotations
 
@@ -247,6 +250,8 @@ class Rules:
         # Capture.request, set by the core: lets a rule record a flow before it finishes hanging
         self.capture_now: Callable[[http.HTTPFlow], Awaitable[None]] | None = None
         self._tasks: set[asyncio.Task] = set()  # running broadcasts (the loop only keeps weak references)
+        # set by the core: response size in bytes above which responses are streamed, None = never
+        self.stream_limit: Callable[[], int | None] | None = None
         self.reload()
 
     def reload(self) -> None:
@@ -413,9 +418,29 @@ class Rules:
                 return True
         return False
 
-    async def response(self, flow: http.HTTPFlow) -> None:
-        if flow.response is None:
+    def responseheaders(self, flow: http.HTTPFlow) -> None:
+        """Stream the response body to the browser instead of buffering it (packet simulation)."""
+        limit = self.stream_limit() if self.stream_limit else None
+        resp = flow.response
+        if limit is None or resp is None or flow.request.method in ("HEAD", "CONNECT") or resp.status_code in (101, 204, 304):
             return
+        if any(r["enabled"] for r in self._matching(flow, "response")):
+            return  # response rules work on the complete body
+        length = resp.headers.get("content-length")
+        if length is not None:
+            try:
+                if int(length) <= limit:
+                    return
+            except ValueError:
+                return
+        # known size above the limit, or unknown size (chunked, server-sent events)
+        resp.stream = True
+        flow.metadata["postscope_streamed"] = True
+        flow.metadata.setdefault("postscope_rules", []).append(tr("passed through while loading (packet simulation)"))
+
+    async def response(self, flow: http.HTTPFlow) -> None:
+        if flow.response is None or flow.metadata.get("postscope_streamed"):
+            return  # a streamed body has already reached the browser
         for rule in self._matching(flow, "response"):
             if not rule["enabled"]:
                 continue

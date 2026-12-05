@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import re
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -24,8 +25,11 @@ from . import replay
 from .sequence import Sequence
 from .export import RENDERERS, export
 from .rules import DEFAULT_PARAMS, FIXED_PHASE, normalize_rule
+from .netsim.profile import throttle_profile
 from .throttle import PRESETS, custom_conditions
 from .i18n import set_language, tr
+
+log = logging.getLogger("postscope")
 
 if TYPE_CHECKING:
     from .main import Core
@@ -150,8 +154,12 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
         core.apply_runtime_options()
         if cfg["api_port"] != old_api:
             notes.append(tr("API port takes effect after restarting the app"))
-        if core.throttle.preset == "custom":
-            await core.throttle.set("custom", custom_conditions(cfg["throttle"]))
+        if "throttle" in values and core.throttle.preset != "off":
+            # custom values or packet mode changed: apply the active preset again
+            try:
+                await put_throttle({"preset": core.throttle.preset})
+            except HTTPException as e:
+                notes.append(str(e.detail))
         refreshed = store.refresh_fingerprints(cfg["repeat"])
         await core.hub.broadcast({"type": "settings", "settings": cfg.values})
         if refreshed:
@@ -378,23 +386,53 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
             raise HTTPException(404, tr("No longer held (timeout or already decided)"))
         return {"ok": True}
 
-    # ---------- network throttling (Chromium via CDP) ----------
+    # ---------- network presets (Chromium via CDP, or packet simulation on Linux) ----------
     @app.get("/api/throttle")
     async def get_throttle() -> dict:
         return core.throttle.status()
 
+    async def _leave_packet_mode() -> None:
+        """Preset ran as packet simulation: bring back the profile that ran before, or stop."""
+        th = core.throttle
+        before = th.netsim_before
+        th.backend, th.netem_profile, th.netsim_before = "cdp", None, None
+        try:
+            if before:
+                await core.netsim.apply(before)
+            elif core.netsim.running:
+                await core.netsim.stop()
+        except RuntimeError as e:
+            log.warning("packet simulation could not be restored: %s", e)
+
     @app.put("/api/throttle")
     async def put_throttle(payload: dict = Body(...)) -> dict:
         preset = payload.get("preset", "off")
+        if preset not in ("off", "custom") and preset not in PRESETS:
+            raise HTTPException(400, tr("Unknown profile: {name}", name=preset))
+        th = core.throttle
+        packet = preset != "off" and bool(cfg["throttle"].get("packet_level")) and not core.netsim.missing()
+        if th.backend == "netem" and not packet:
+            await _leave_packet_mode()
+        if packet:
+            profile = throttle_profile(preset, cfg["throttle"])
+            if th.backend != "netem":
+                th.netsim_before = core.netsim.profile if core.netsim.running else None
+            # recorded first: the netsim change notification compares against it
+            th.backend, th.netem_profile = "netem", profile
+            try:
+                await core.netsim.apply(profile)
+            except RuntimeError as e:
+                th.backend, th.netem_profile, th.netsim_before = "cdp", None, None
+                await th.set("off", None)
+                raise HTTPException(409, str(e)) from e
+            return await th.set_packet(preset, profile)
         if preset == "off":
             conditions = None
         elif preset == "custom":
             conditions = custom_conditions(cfg["throttle"])
-        elif preset in PRESETS:
-            conditions = PRESETS[preset]
         else:
-            raise HTTPException(400, tr("Unknown profile: {name}", name=preset))
-        return await core.throttle.set(preset, conditions)
+            conditions = PRESETS[preset]
+        return await th.set(preset, conditions)
 
     # ---------- other devices in the local network ----------
     @app.get("/api/lan")
@@ -456,7 +494,13 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
             done.append(tr("packet simulation profile"))
             notes.append(tr("Packet simulation: the profile is loaded in the dialog, start it there (needs root)."))
 
-        if "throttle" in parts and parsed.get("throttle"):
+        packet_start = (cfg["throttle"].get("packet_level") and not core.netsim.missing()
+                        and not core.netsim.running and parsed.get("throttle") != "off")
+        if "throttle" in parts and parsed.get("throttle") and packet_start:
+            # packet mode would start the root helper: never automatically on import
+            notes.append(tr("Network preset {name} not applied: packet mode needs root, choose it in the top bar.",
+                            name=parsed["throttle"]))
+        elif "throttle" in parts and parsed.get("throttle"):
             try:
                 await put_throttle({"preset": parsed["throttle"]})
                 done.append(tr("browser throttling"))

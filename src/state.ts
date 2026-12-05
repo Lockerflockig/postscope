@@ -36,7 +36,7 @@ export const state = reactive({
   showRules: false,
   rules: [] as Rule[],
   intercepts: [] as Intercept[],
-  throttle: { preset: "off", conditions: null, tabs: 0, error: null } as ThrottleStatus,
+  throttle: { preset: "off", conditions: null, tabs: 0, error: null, backend: "cdp" } as ThrottleStatus,
   showIntercepts: false,
   showExport: false,
   showAutomation: false,

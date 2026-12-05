@@ -87,13 +87,18 @@ async function toggleCapture() {
   if (r && state.settings) state.settings.capture.enabled = r.enabled;
 }
 
+// packet mode: the presets run as packet simulation (Linux, any browser)
+const packetMode = computed(() => !!state.settings?.throttle.packet_level && state.netsim.available);
 const customLabel = computed(() => {
   const c = state.settings?.throttle;
-  return c ? `${c.latency_ms} ms, ↓${c.down_kbs || "∞"} ↑${c.up_kbs || "∞"} KB/s` : "";
+  if (!c) return "";
+  return packetMode.value ? `${c.latency_ms} ms, ⇅${c.down_kbs || "∞"} KB/s` : `${c.latency_ms} ms, ↓${c.down_kbs || "∞"} ↑${c.up_kbs || "∞"} KB/s`;
 });
 const throttleTitle = computed(() => {
   const s = state.throttle;
   if (s.error) return s.error;
+  if (s.backend === "netem") return t("Network preset runs as packet simulation (tc netem)");
+  if (packetMode.value) return t("Network presets as packet simulation (tc netem): every browser, asks for the root password once.");
   if (s.preset === "off") return t("Network throttling in the Chromium test browser (via DevTools). Loads progressively, like in DevTools.");
   return t("Throttling active in {n} tab(s)", { n: s.tabs });
 });
@@ -172,7 +177,7 @@ const automationLabel = computed(() =>
       </button>
       <button @click="launchBrowser">{{ t("Launch browser") }}</button>
       <button :title="t('Keyboard shortcuts')" @click="state.showShortcuts = true">⌨</button>
-      <select v-if="state.settings?.browser.kind === 'chromium'" class="throttle" :class="{ on: state.throttle.preset !== 'off', err: !!state.throttle.error }"
+      <select v-if="state.settings?.browser.kind === 'chromium' || packetMode" class="throttle" :class="{ on: state.throttle.preset !== 'off', err: !!state.throttle.error }"
         :value="state.throttle.preset" :title="throttleTitle" @change="setThrottle(($event.target as HTMLSelectElement).value)">
         <option value="off">{{ t("Network: normal") }}</option>
         <option value="fast3g">{{ t("Network: Fast 3G") }}</option>

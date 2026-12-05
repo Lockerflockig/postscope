@@ -43,9 +43,30 @@ class Core:
                                      self.hub.broadcast, lambda: self.hub.broadcast({"type": "sessions"}))
         self.netsim = NetSim(self.hub.broadcast)
         self.throttle = Throttle(lambda: int(self.config["browser"].get("cdp_port") or 0), self.hub.broadcast)
+        self.netsim.on_changed = self._netsim_changed
+        self.rules.stream_limit = self.stream_limit
         self.master: DumpMaster | None = None
         self.proxy_running = False
         self.proxy_error: str | None = None
+
+    def stream_limit(self) -> int | None:
+        """Response size (bytes) above which responses are passed through while they arrive;
+        None = buffer everything. Only while the packet simulation runs (see config "netsim")."""
+        ns = self.config["netsim"]
+        if not self.netsim.running or not ns.get("stream_responses"):
+            return None
+        try:
+            return max(0, int(float(ns.get("stream_min_kb") or 0) * 1024))
+        except (TypeError, ValueError):
+            return 256 * 1024
+
+    async def _netsim_changed(self) -> None:
+        """The network presets in packet mode end when their netem profile is replaced or stopped
+        (packet simulation dialog, scenario sequence, helper gone)."""
+        th = self.throttle
+        if th.backend == "netem" and (not self.netsim.running or self.netsim.profile != th.netem_profile):
+            if not self.netsim.starting:
+                await th.set_packet("off", None)
 
     def proxy_mode(self, port: int | None = None) -> str:
         """mitmproxy mode spec: regular, or upstream (corporate proxy) when configured."""
@@ -79,6 +100,9 @@ class Core:
         self.master = DumpMaster(opts, with_termlog=False, with_dumper=False)
         if self.config["upstream_auth"] and "upstream_auth" in self.master.options:
             self.master.options.update(upstream_auth=self.config["upstream_auth"])
+        if "store_streamed_bodies" in self.master.options:
+            # streamed responses (packet simulation) are still recorded
+            self.master.options.update(store_streamed_bodies=True)
         # LAN guard first (drops foreign clients), then rules: captured flows show the
         # manipulated result and which rules fired
         self.master.addons.add(LanGuard(self.config))

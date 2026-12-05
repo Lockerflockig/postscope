@@ -1,5 +1,8 @@
 """Network throttling in the Chromium test browser via the DevTools protocol (CDP).
 
+In packet mode (setting throttle.packet_level, Linux) the presets run as packet simulation
+profiles instead; the API applies them to the NetSim and only records the state here (backend "netem").
+
 The browser is started with --remote-debugging-port (see browser.py). While throttling is
 active we keep one DevTools connection per page tab open (emulation ends when the session
 closes) and apply Network.emulateNetworkConditions to it. New tabs are picked up by polling.
@@ -83,18 +86,36 @@ class Throttle:
         self.conditions: dict | None = None
         self.tabs: dict[str, _Tab] = {}
         self.error: str | None = None
+        self.backend = "cdp"  # cdp | netem
+        self.netem_profile: dict | None = None  # profile applied for the preset in packet mode
+        self.netsim_before: dict | None = None  # packet simulation profile that ran before (restored on "off")
         self._task: asyncio.Task | None = None
         # _sync runs from set() and from the poll loop: never attach twice to the same tab
         self._lock = asyncio.Lock()
 
     def status(self) -> dict:
-        return {"preset": self.preset, "conditions": self.conditions, "tabs": len(self.tabs), "error": self.error}
+        return {"preset": self.preset, "conditions": self.conditions, "tabs": len(self.tabs), "error": self.error,
+                "backend": self.backend}
 
     async def _changed(self) -> None:
         if self.broadcast:
             await self.broadcast({"type": "throttle", "throttle": self.status()})
 
+    async def set_packet(self, preset: str, profile: dict | None) -> dict:
+        """Record a preset that runs as packet simulation profile ("off": back to CDP mode)."""
+        if self.conditions is not None or self.tabs:
+            await self.set("off", None)
+        self.preset = preset
+        self.backend = "netem" if preset != "off" else "cdp"
+        self.netem_profile = profile if preset != "off" else None
+        if preset == "off":
+            self.netsim_before = None
+        await self._changed()
+        return self.status()
+
     async def set(self, preset: str, conditions: dict | None) -> dict:
+        self.backend = "cdp"
+        self.netem_profile = None
         self.preset = preset
         self.conditions = conditions
         if conditions is None:

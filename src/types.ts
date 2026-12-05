@@ -111,7 +111,8 @@ export interface Settings {
     max_body_bytes: number;
   };
   browser: { kind: "chromium" | "firefox"; path: string; profile_dir: string; extra_args: string; start_url: string; cdp_port: number };
-  throttle: { latency_ms: number; down_kbs: number; up_kbs: number };
+  throttle: { latency_ms: number; down_kbs: number; up_kbs: number; packet_level: boolean };
+  netsim: { stream_responses: boolean; stream_min_kb: number }; // streaming while the packet simulation runs
   intercept_timeout_s: number;
   repeat: { highlight: boolean; ignore_timestamps: boolean; ignore_keys: string[] };
   ui: {
@@ -184,12 +185,13 @@ export interface Intercept {
   size: number;
 }
 
-/** Network throttling of the Chromium test browser (CDP). */
+/** Network presets: Chromium throttling (CDP) or, in packet mode, a packet simulation profile. */
 export interface ThrottleStatus {
   preset: "off" | "offline" | "slow3g" | "fast3g" | "custom";
   conditions: { offline: boolean; latency: number; downloadThroughput: number; uploadThroughput: number } | null;
   tabs: number; // controlled browser tabs
   error: string | null;
+  backend: "cdp" | "netem";
 }
 
 // ---------- test automation ----------
