@@ -159,7 +159,7 @@ async function save() {
         <label class="check" :class="{ dim: !state.netsim.available }"><input v-model="s.throttle.packet_level" type="checkbox" :disabled="!state.netsim.available && !s.throttle.packet_level" />
           {{ t("Network presets as packet simulation (Linux)") }}</label>
         <small class="dim">{{ state.netsim.available
-          ? t("\"Network: …\" in the top bar then runs via tc netem instead of DevTools: works with every browser and acts on real packets (loss, TCP slow start). Asks for the root password once.")
+          ? t("\"Network: …\" in the top bar then runs via tc netem instead of DevTools: works with every browser and acts on real packets (loss, TCP slow start). Asks for the root password once. On by default on Linux; if the packet level is not possible (password prompt cancelled), the preset runs as Chromium throttling.")
           : t("Not available: {what}", { what: state.netsim.missing.join(", ") }) }}</small>
         <label class="check"><input v-model="s.streaming.responses" type="checkbox" /> {{ t("Pass responses through while loading") }}</label>
         <div v-if="s.streaming.responses" class="field inline">

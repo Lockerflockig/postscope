@@ -45,6 +45,7 @@ class NetSim:
         self.mode = ""  # how packets are selected, e.g. "out: nft-cgroup, in: connmark"
         self.outage_until: float | None = None
         self.current: dict | None = None  # values right now while a trace/drift runs
+        self.radio_asleep = False  # radio wake-up: idle or waking up (first packets wait)
         self.error: str | None = None
         self._proc: asyncio.subprocess.Process | None = None
         self._writer: asyncio.StreamWriter | None = None
@@ -71,6 +72,7 @@ class NetSim:
             "interfaces": self.interfaces,
             "mode": self.mode,
             "current": self.current,
+            "radio_asleep": self.radio_asleep,
             "outage_left_s": round(self.outage_until - time.time(), 1) if self.outage_until and self.outage_until > time.time() else 0,
             "error": self.error,
             "presets": PRESETS,
@@ -173,6 +175,10 @@ class NetSim:
                 self.current = msg.get("values")
                 if self.broadcast:
                     await self.broadcast({"type": "netsim_values", "current": self.current})
+            elif msg.get("event") == "radio":
+                self.radio_asleep = bool(msg.get("asleep"))
+                if self.broadcast:
+                    await self.broadcast({"type": "netsim_values", "current": self.current, "radio_asleep": self.radio_asleep})
             elif msg.get("event") == "stopped":
                 if msg.get("errors"):
                     self.error = "; ".join(msg["errors"])[:500]
@@ -181,6 +187,7 @@ class NetSim:
         # helper gone
         self.running = False
         self.current = None
+        self.radio_asleep = False
         self.outage_until = None
         self._writer = None
         await self.changed()
@@ -210,6 +217,7 @@ class NetSim:
                 finally:
                     self.starting = False
             self.current = None
+            self.radio_asleep = False
             reply = await self._send({"cmd": "apply", "profile": prof, "lang": language()})
             if not reply.get("ok"):
                 self.error = reply.get("error")
@@ -245,3 +253,4 @@ class NetSim:
         self.running = False
         self.outage_until = None
         self.current = None
+        self.radio_asleep = False

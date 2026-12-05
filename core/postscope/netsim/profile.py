@@ -31,14 +31,23 @@ DEFAULT: dict[str, Any] = {
     "outage_every_max_s": 0,
     "outage_min_s": 0,  # duration of one outage, random in [min, max]
     "outage_max_s": 0,
+    # outage durations with a long tail (bounded Pareto: mostly short, now and then close to the
+    # maximum) instead of evenly distributed
+    "outage_longtail": False,
+    # radio wake-up (mobile RRC promotion): after wake_idle_s without packets the first packets in
+    # either direction wait wake_ms extra; 0 = off
+    "wake_idle_s": 0.0,
+    "wake_ms": 0,
 }
 
 PRESETS: dict[str, dict[str, Any]] = {
     "light": {"latency_ms": 60, "jitter_ms": 20, "loss_pct": 0.5},
     "mobile_weak": {"latency_ms": 150, "jitter_ms": 80, "loss_pct": 2, "rate_kbit": 1500, "rate_up_kbit": 500,
-                    "vary_pct": 30, "outage_every_min_s": 30, "outage_every_max_s": 90, "outage_min_s": 1, "outage_max_s": 4},
+                    "vary_pct": 30, "outage_every_min_s": 30, "outage_every_max_s": 90, "outage_min_s": 1, "outage_max_s": 4,
+                    "outage_longtail": True, "wake_idle_s": 10, "wake_ms": 800},
     "train": {"latency_ms": 300, "jitter_ms": 200, "loss_pct": 5, "burst": True, "burst_len": 4, "rate_kbit": 800,
-              "rate_up_kbit": 300, "vary_pct": 50, "outage_every_min_s": 20, "outage_every_max_s": 40, "outage_min_s": 3, "outage_max_s": 10},
+              "rate_up_kbit": 300, "vary_pct": 50, "outage_every_min_s": 20, "outage_every_max_s": 40, "outage_min_s": 3, "outage_max_s": 30,
+              "outage_longtail": True, "wake_idle_s": 10, "wake_ms": 1200},
     "wifi_busy": {"latency_ms": 40, "jitter_ms": 60, "loss_pct": 1, "dup_pct": 0.5, "reorder_pct": 2, "slot_ms": 8},
 }
 
@@ -47,8 +56,8 @@ PRESETS: dict[str, dict[str, Any]] = {
 # times of the WebPageTest/Lighthouse profiles are used (Lighthouse factor 3.75).
 THROTTLE_PROFILES: dict[str, dict[str, Any]] = {
     "offline": {"loss_pct": 100},
-    "slow3g": {"latency_ms": 400, "rate_kbit": 400, "rate_up_kbit": 400},
-    "fast3g": {"latency_ms": 150, "rate_kbit": 1440, "rate_up_kbit": 675},
+    "slow3g": {"latency_ms": 400, "rate_kbit": 400, "rate_up_kbit": 400, "wake_idle_s": 10, "wake_ms": 2000},
+    "fast3g": {"latency_ms": 150, "rate_kbit": 1440, "rate_up_kbit": 675, "wake_idle_s": 10, "wake_ms": 1000},
 }
 
 
@@ -71,6 +80,7 @@ _LIMITS = {
     "dup_pct": (0, 100), "reorder_pct": (0, 100), "rate_kbit": (0, 10_000_000), "rate_up_kbit": (0, 10_000_000),
     "slot_ms": (0, 1000), "buffer_ms": (0, 60_000), "vary_pct": (0, 90), "vary_every_s": (0.1, 600),
     "outage_every_min_s": (0, 86_400), "outage_every_max_s": (0, 86_400), "outage_min_s": (0, 3_600), "outage_max_s": (0, 3_600),
+    "wake_idle_s": (0, 3_600), "wake_ms": (0, 10_000),
 }
 
 
@@ -107,6 +117,74 @@ def normalize(p: dict | None) -> dict:
 
 def has_outages(p: dict) -> bool:
     return p["outage_every_min_s"] > 0 and p["outage_max_s"] > 0
+
+
+PARETO_ALPHA = 1.2  # tail of the long-tailed outage durations (smaller = heavier)
+
+
+def outage_duration(p: dict, rnd: random.Random | None = None) -> float:
+    """Seconds one outage lasts: uniform in [min, max], or bounded Pareto (outage_longtail)."""
+    rnd = rnd or random
+    lo, hi = p["outage_min_s"], p["outage_max_s"]
+    if not p.get("outage_longtail") or hi <= lo:
+        return rnd.uniform(lo, hi)
+    lo = max(lo, 0.2)  # Pareto needs a positive minimum
+    if hi <= lo:
+        return hi
+    # inverse CDF of the Pareto distribution truncated to [lo, hi]
+    u = rnd.random()
+    a = PARETO_ALPHA
+    ratio = (lo / hi) ** a
+    return lo / (1 - u * (1 - ratio)) ** (1 / a)
+
+
+class Radio:
+    """Mobile radio wake-up (RRC promotion), driven by the packet counters of the netem qdiscs.
+
+    After wake_idle_s without packets the radio "sleeps": the qdiscs get wake_ms extra latency in
+    both directions, so the first packets after the pause (a request, a server push) wait for the
+    wake-up. Once packets flow again the extra stays for wake_ms more (the promotion), then the
+    normal values apply. Packets already queued keep their delay (netem stamps them on enqueue)."""
+
+    def __init__(self, profile: dict, now: float):
+        self.idle_s = float(profile.get("wake_idle_s") or 0)
+        self.ms = int(profile.get("wake_ms") or 0)
+        self.last_packets: int | None = None
+        self.last_traffic = now
+        self.asleep = False
+        self.waking_until: float | None = None
+
+    @property
+    def enabled(self) -> bool:
+        return self.idle_s > 0 and self.ms > 0
+
+    @property
+    def extra_ms(self) -> int:
+        return self.ms if self.asleep or self.waking_until is not None else 0
+
+    def update(self, now: float, packets: int | None) -> bool:
+        """Feed the current packet count; True = extra_ms changed (re-apply the qdiscs)."""
+        if not self.enabled:
+            return False
+        before = self.extra_ms
+        if packets is not None and packets != self.last_packets:
+            if self.last_packets is not None:
+                self.last_traffic = now
+                if self.asleep:
+                    self.asleep = False
+                    self.waking_until = now + self.ms / 1000
+            self.last_packets = packets
+        if self.waking_until is not None and now >= self.waking_until:
+            self.waking_until = None
+        if not self.asleep and self.waking_until is None and now - self.last_traffic >= self.idle_s:
+            self.asleep = True
+        return self.extra_ms != before
+
+    def apply_to(self, p: dict) -> dict:
+        """Profile with the wake-up latency added (profile latency is round trip: +2x = +ms per direction)."""
+        if not self.extra_ms:
+            return p
+        return {**p, "latency_ms": p["latency_ms"] + 2 * self.extra_ms}
 
 
 MAX_TRACE_POINTS = 36_000  # 1 hour at 100 ms

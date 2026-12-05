@@ -8,7 +8,8 @@ import type { NetSimProfile, NetSimStatus } from "../types";
 const EMPTY: NetSimProfile = {
   latency_ms: 0, jitter_ms: 0, loss_pct: 0, burst: false, burst_len: 3, dup_pct: 0, reorder_pct: 0, rate_kbit: 0,
   rate_up_kbit: 0, keep_order: true, slot_ms: 0, buffer_ms: 1000, vary_pct: 0, vary_every_s: 1, trace: null,
-  outage_every_min_s: 0, outage_every_max_s: 0, outage_min_s: 0, outage_max_s: 0,
+  outage_every_min_s: 0, outage_every_max_s: 0, outage_min_s: 0, outage_max_s: 0, outage_longtail: false,
+  wake_idle_s: 0, wake_ms: 0,
 };
 const PRESET_LABELS: Record<string, string> = {
   light: "Slightly bad",
@@ -202,6 +203,15 @@ async function stop() {
             <label>{{ t("Duration min (s)") }} <input v-model.number="p.outage_min_s" type="number" min="0" /></label>
             <label>{{ t("Duration max (s)") }} <input v-model.number="p.outage_max_s" type="number" min="0" /></label>
           </div>
+          <label class="check"><input v-model="p.outage_longtail" type="checkbox" /> {{ t("Durations with a long tail (mostly short, now and then close to the maximum)") }}</label>
+        </fieldset>
+        <fieldset>
+          <legend>{{ t("Radio wake-up") }}</legend>
+          <div class="au-cfg">
+            <label>{{ t("After idle (s), 0 = off") }} <input v-model.number="p.wake_idle_s" type="number" min="0" step="0.5" /></label>
+            <label>{{ t("Wake-up delay (ms)") }} <input v-model.number="p.wake_ms" type="number" min="0" step="100" /></label>
+          </div>
+          <small class="dim">{{ t("A mobile radio goes to sleep after a few seconds without traffic; the first packets afterwards wait until it is connected again (typically 0.1–2 s). Detected from the real packets, so it also hits a server push or WebSocket message after a pause.") }}</small>
         </fieldset>
 
         <div class="au-bar">
@@ -210,6 +220,7 @@ async function stop() {
             <template v-if="state.netsim.mode"> · {{ state.netsim.mode }}</template>
           </span>
           <span v-if="outageText" class="badge warn">⚡ {{ outageText }}</span>
+          <span v-if="state.netsim.running && state.netsim.radio_asleep" class="badge" :title="t('No traffic for a while: the next packets wait for the radio wake-up.')">☾ {{ t("Radio idle") }}</span>
           <span v-if="state.netsim.starting" class="dim">{{ t("Waiting for the password prompt …") }}</span>
           <span v-if="state.netsim.error" class="st-err small-info">{{ state.netsim.error }}</span>
         </div>

@@ -233,8 +233,8 @@ export const de: Record<string, string> = {
     "Nach einer getrennten Verbindung schickt Chromium den Request oft still erneut (auch einen POST, manchmal mehrmals), und die App sieht dann Erfolg. Wiederholungen werden in jedem Fall am Request vermerkt.",
   "The browser sees a connection error.": "Der Browser sieht einen Verbindungsfehler.",
   "Network presets as packet simulation (Linux)": "Netz-Vorlagen als Paket-Simulation (Linux)",
-  "\"Network: …\" in the top bar then runs via tc netem instead of DevTools: works with every browser and acts on real packets (loss, TCP slow start). Asks for the root password once.":
-    "„Netz: …“ in der Leiste läuft dann über tc netem statt DevTools: funktioniert mit jedem Browser und wirkt auf echte Pakete (Verlust, TCP-Slow-Start). Fragt einmal nach dem Root-Passwort.",
+  "\"Network: …\" in the top bar then runs via tc netem instead of DevTools: works with every browser and acts on real packets (loss, TCP slow start). Asks for the root password once. On by default on Linux; if the packet level is not possible (password prompt cancelled), the preset runs as Chromium throttling.":
+    "„Netz: …“ in der Leiste läuft dann über tc netem statt DevTools: funktioniert mit jedem Browser und wirkt auf echte Pakete (Verlust, TCP-Slow-Start). Fragt einmal nach dem Root-Passwort. Unter Linux standardmäßig an; ist die Paketebene nicht möglich (Passwortabfrage abgebrochen), läuft die Vorlage als Chromium-Drosselung.",
   "From size (KB, 0 = all)": "Ab Größe (KB, 0 = alle)",
   "Pass responses through while loading": "Antworten beim Laden durchreichen",
   "Pass uploads through while sending": "Uploads beim Senden durchreichen",
@@ -449,6 +449,26 @@ export const de: Record<string, string> = {
 
   // ---------- cut upload ----------
   "Cut upload": "Upload abbrechen",
+  "Durations with a long tail (mostly short, now and then close to the maximum)":
+    "Dauern mit langem Schwanz (meist kurz, ab und zu fast das Maximum)",
+  "Radio wake-up":
+    "Aufwachen des Funkmoduls",
+  "After idle (s), 0 = off":
+    "Nach Ruhe (s), 0 = aus",
+  "Wake-up delay (ms)":
+    "Aufwach-Verzögerung (ms)",
+  "A mobile radio goes to sleep after a few seconds without traffic; the first packets afterwards wait until it is connected again (typically 0.1–2 s). Detected from the real packets, so it also hits a server push or WebSocket message after a pause.":
+    "Ein Mobilfunkmodul schläft nach wenigen Sekunden ohne Verkehr ein; die ersten Pakete danach warten, bis es wieder verbunden ist (typisch 0,1–2 s). Erkannt an den echten Paketen, trifft also auch einen Server-Push oder eine WebSocket-Nachricht nach einer Pause.",
+  "No traffic for a while: the next packets wait for the radio wake-up.":
+    "Eine Weile kein Verkehr: Die nächsten Pakete warten auf das Aufwachen des Funkmoduls.",
+  "Radio idle":
+    "Funk schläft",
+  "(in phases of {n})":
+    "(in Phasen von {n})",
+  "In phases of (requests)":
+    "In Phasen von (Anfragen)",
+  "0 = each request on its own. Otherwise failures come in bad phases of about this many requests in a row, like on a real bad link; the share stays the same.":
+    "0 = jede Anfrage für sich. Sonst kommen die Fehler in schlechten Phasen von etwa so vielen Anfragen am Stück, wie bei einer echten schlechten Verbindung; der Anteil bleibt gleich.",
   "Resending tests the server only: a real double click also tests the app (is the button disabled, does a second request leave at all?). For that use a test script with a click step \"count\": 2, see examples/double-click.postscope.json.":
     "Erneutes Senden testet nur den Server: Ein echter Doppelklick testet auch die App (wird der Button gesperrt, geht überhaupt eine zweite Anfrage raus?). Dafür ein Testskript mit Klick-Schritt \"count\": 2 nutzen, siehe examples/double-click.postscope.json.",
   "Network switch": "Netzwechsel",

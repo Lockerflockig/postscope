@@ -165,7 +165,10 @@ export function startLive(): void {
       else if (msg.type === "intercepts") setIntercepts(msg.intercepts);
       else if (msg.type === "throttle") state.throttle = msg.throttle;
       else if (msg.type === "netsim") state.netsim = msg.netsim;
-      else if (msg.type === "netsim_values") state.netsim.current = msg.current;
+      else if (msg.type === "netsim_values") {
+        state.netsim.current = msg.current;
+        if ("radio_asleep" in msg) state.netsim.radio_asleep = msg.radio_asleep;
+      }
       else if (msg.type === "sequence") state.sequence = msg.sequence;
       else if (msg.type === "automation") {
         state.automation = msg.automation;

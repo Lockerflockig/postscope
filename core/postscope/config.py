@@ -12,6 +12,7 @@ APP_NAME = "PostScope"
 VERSION = "0.2.3"
 
 DEFAULTS: dict[str, Any] = {
+    "config_version": 2,  # 2: packet-level presets are the Linux default
     "proxy_port": 8080,
     "api_port": 8081,
     # Accept invalid/self-signed certificates of upstream servers (local test servers)
@@ -50,7 +51,9 @@ DEFAULTS: dict[str, Any] = {
     # Network presets in the top bar. "Custom" values: 0 = unlimited.
     # packet_level (Linux): the presets become packet simulation profiles (tc netem) instead of
     # Chromium throttling via CDP. Works with every browser; asks for the root password once.
-    "throttle": {"latency_ms": 300, "down_kbs": 100, "up_kbs": 50, "packet_level": False},
+    # Default on Linux; without the tools or when the password prompt is cancelled the presets fall
+    # back to the Chromium throttling.
+    "throttle": {"latency_ms": 300, "down_kbs": 100, "up_kbs": 50, "packet_level": sys.platform.startswith("linux")},
     # Pass bodies through while they arrive instead of buffering them (mitmproxy buffers by default):
     # the browser loads progressively, server-sent events arrive live, uploads reach the server
     # piece by piece. Flows matched by a rule of that phase stay buffered (rules need the whole body).
@@ -122,6 +125,9 @@ class Config:
             try:
                 stored = json.loads(self.path.read_text(encoding="utf-8"))
                 self.values = _merge(DEFAULTS, stored)
+                if int(stored.get("config_version") or 1) < 2 and sys.platform.startswith("linux"):
+                    # packet level became the Linux default in 0.2.4; until then it was saved as off
+                    self.values["throttle"]["packet_level"] = True
             except (OSError, ValueError):
                 # Broken config: keep defaults, don't crash the app
                 self.values = copy.deepcopy(DEFAULTS)

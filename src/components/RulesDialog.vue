@@ -27,8 +27,8 @@ const DEFAULTS: Record<RuleAction, Rule["params"]> = {
   respond: { status: 200, headers: "Content-Type: application/json", body: "{}" },
   delay: { ms: 1000, jitter_ms: 0 },
   bandwidth: { kbs: 50 },
-  fail: { percent: 50, mode: "kill", status: 503, retry: "allow" },
-  drop_response: { percent: 100, mode: "kill", hang_s: 120, outage_s: 0, retry: "error", outage_mode: "silent", outage_scope: "host" },
+  fail: { percent: 50, mode: "kill", status: 503, retry: "allow", burst_len: 0 },
+  drop_response: { percent: 100, mode: "kill", hang_s: 120, outage_s: 0, retry: "error", burst_len: 0, outage_mode: "silent", outage_scope: "host" },
   truncate: { mode: "percent", value: 50, abort: true },
   headers: { lines: "" },
   replace: { find: "", replace: "", regex: false, target: "body" },
@@ -136,9 +136,9 @@ function summary(r: Rule): string {
     respond: t("response {status}", { status: p.status }),
     delay: `${part} +${p.ms} ms${Number(p.jitter_ms) ? ` (+0–${p.jitter_ms})` : ""}`,
     bandwidth: `${r.phase === "response" ? "Download" : "Upload"} ${p.kbs} KB/s`,
-    fail: `${p.percent} % ${p.mode === "status" ? "Status " + p.status : t("disconnect")}`,
+    fail: `${p.percent} % ${p.mode === "status" ? "Status " + p.status : t("disconnect")}` + (Number(p.burst_len) > 1 ? " " + t("(in phases of {n})", { n: p.burst_len }) : ""),
     drop_response:
-      (Number(p.percent) < 100 ? `${p.percent} % ` : "") +
+      (Number(p.percent) < 100 ? `${p.percent} % ` + (Number(p.burst_len) > 1 ? t("(in phases of {n})", { n: p.burst_len }) + " " : "") : "") +
       (p.mode === "hang" ? t("response hangs {s} s", { s: p.hang_s }) : t("response dropped")) +
       outageSummary(p),
     truncate: (p.mode === "percent" ? t("to {v} %", { v: p.value }) : t("after {v} B", { v: p.value })) + (p.abort ? ", " + t("then cut") : ""),
@@ -253,6 +253,8 @@ function summary(r: Rule): string {
         </template>
         <template v-else-if="editing.action === 'fail'">
           <div class="field inline"><span>{{ t("Share (%)") }}</span><input v-model.number="editing.params.percent" type="number" min="0" max="100" /></div>
+          <div class="field inline"><span>{{ t("In phases of (requests)") }}</span><input v-model.number="editing.params.burst_len" type="number" min="0" step="1" /></div>
+          <small>{{ t("0 = each request on its own. Otherwise failures come in bad phases of about this many requests in a row, like on a real bad link; the share stays the same.") }}</small>
           <div class="field inline">
             <span>{{ t("Type") }}</span>
             <select v-model="editing.params.mode">
@@ -266,6 +268,8 @@ function summary(r: Rule): string {
         </template>
         <template v-else-if="editing.action === 'drop_response'">
           <div class="field inline"><span>{{ t("Share (%)") }}</span><input v-model.number="editing.params.percent" type="number" min="0" max="100" /></div>
+          <div v-if="Number(editing.params.percent) < 100" class="field inline"><span>{{ t("In phases of (requests)") }}</span><input v-model.number="editing.params.burst_len" type="number" min="0" step="1" /></div>
+          <small v-if="Number(editing.params.percent) < 100">{{ t("0 = each request on its own. Otherwise failures come in bad phases of about this many requests in a row, like on a real bad link; the share stays the same.") }}</small>
           <div class="field inline">
             <span>{{ t("Type") }}</span>
             <select v-model="editing.params.mode">

@@ -193,6 +193,7 @@ export interface ThrottleStatus {
   tabs: number; // controlled browser tabs
   error: string | null;
   backend: "cdp" | "netem";
+  notice?: string | null; // e.g. packet level not possible, running via Chromium instead
   offline_s?: number; // flight mode of a rule (outage "offline" / network switch) still running
 }
 
@@ -285,6 +286,9 @@ export interface NetSimProfile {
   outage_every_max_s: number;
   outage_min_s: number;
   outage_max_s: number;
+  outage_longtail: boolean; // durations mostly short, now and then long (bounded Pareto)
+  wake_idle_s: number; // radio wake-up: after this many idle seconds …
+  wake_ms: number; // … the first packets wait this long (0 = off)
 }
 
 /** points: [down_kbit, up_kbit, rtt_ms, loss_pct], -1 = keep the profile value */
@@ -304,6 +308,7 @@ export interface NetSimStatus {
   mode: string;
   outage_left_s: number;
   current: { rate_kbit: number; rate_up_kbit: number; latency_ms: number; loss_pct: number } | null; // trace/drift now
+  radio_asleep?: boolean; // radio wake-up: idle or waking up
   error: string | null;
   presets: Record<string, Partial<NetSimProfile>>;
 }

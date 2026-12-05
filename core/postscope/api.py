@@ -421,11 +421,20 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
             th.backend, th.netem_profile = "netem", profile
             try:
                 await core.netsim.apply(profile)
+                return await th.set_packet(preset, profile)
             except RuntimeError as e:
+                # password prompt cancelled, tc failed …: the preset still runs, via Chromium
                 th.backend, th.netem_profile, th.netsim_before = "cdp", None, None
-                await th.set("off", None)
-                raise HTTPException(409, str(e)) from e
-            return await th.set_packet(preset, profile)
+                fallback = tr("Packet level not possible ({err}), the preset runs as Chromium throttling.", err=e)
+                log.warning("%s", fallback)
+                await _cdp_throttle(preset)
+                th.notice = fallback
+                await th._changed()
+                return th.status()
+        return await _cdp_throttle(preset)
+
+    async def _cdp_throttle(preset: str) -> dict:
+        th = core.throttle
         if preset == "off":
             conditions = None
         elif preset == "custom":

@@ -87,6 +87,7 @@ class Throttle:
         self.conditions: dict | None = None
         self.tabs: dict[str, _Tab] = {}
         self.error: str | None = None
+        self.notice: str | None = None  # e.g. packet level failed, the preset runs via CDP instead
         self.backend = "cdp"  # cdp | netem
         self.netem_profile: dict | None = None  # profile applied for the preset in packet mode
         self.netsim_before: dict | None = None  # packet simulation profile that ran before (restored on "off")
@@ -97,7 +98,7 @@ class Throttle:
 
     def status(self) -> dict:
         return {"preset": self.preset, "conditions": self.conditions, "tabs": len(self.tabs), "error": self.error,
-                "backend": self.backend, "offline_s": round(self._offline_left(), 1)}
+                "backend": self.backend, "offline_s": round(self._offline_left(), 1), "notice": self.notice}
 
     def _offline_left(self) -> float:
         return max(0.0, self.offline_until - time.monotonic())
@@ -157,6 +158,7 @@ class Throttle:
         """Record a preset that runs as packet simulation profile ("off": back to CDP mode)."""
         if self.conditions is not None or self.tabs:
             await self.set("off", None)
+        self.notice = None
         self.preset = preset
         self.backend = "netem" if preset != "off" else "cdp"
         self.netem_profile = profile if preset != "off" else None
@@ -166,6 +168,7 @@ class Throttle:
         return self.status()
 
     async def set(self, preset: str, conditions: dict | None) -> dict:
+        self.notice = None
         self.backend = "cdp"
         self.netem_profile = None
         self.preset = preset

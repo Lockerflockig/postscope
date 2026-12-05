@@ -447,6 +447,22 @@ class LinuxNetem:
                  for dev, parent, handle, direction in targets]
         self.run(["tc", "-batch", "-"], "\n".join(lines) + "\n", True)
 
+    def packet_count(self) -> int | None:
+        """Packets that entered the core's netem bands so far (sent + queued + dropped, all devices).
+        Changes as soon as a packet is queued, not only when it leaves. None = unknown."""
+        r = self.run(["tc", "-s", "-j", "qdisc", "show"], None, False)
+        if r.returncode != 0:
+            return None
+        try:
+            data = json.loads(r.stdout or "[]")
+        except ValueError:
+            return None
+        total = 0
+        for q in data:
+            if q.get("kind") == "netem" and q.get("handle") in ("40:", "50:"):
+                total += int(q.get("packets") or 0) + int(q.get("qlen") or 0) + int(q.get("drops") or 0)
+        return total
+
     def _remove_iptables(self) -> None:
         for ipt in ("iptables", "ip6tables"):
             self.run([ipt, "-t", "mangle", "-D", "OUTPUT", *XT_MATCH, "-j", "MARK", "--set-xmark", f"{MARK}/0xffffffff"], None, False)

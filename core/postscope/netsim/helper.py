@@ -7,6 +7,8 @@ accepts these commands, one JSON object per line:
 It schedules the outages itself and reports {"event": "outage", "active": bool, "seconds": s}.
 With a trace or drift in the profile it changes the qdiscs every step and reports the current
 values at most once a second: {"event": "values", "values": {rate_kbit, rate_up_kbit, latency_ms, loss_pct}}.
+With a radio wake-up in the profile it polls the netem packet counters and reports state changes:
+{"event": "radio", "asleep": bool} (asleep also while the wake-up runs).
 When the connection to the core closes (PostScope quit or crashed) it cleans up and exits.
 --dry-run prints the commands instead of running them (tests without root).
 """
@@ -14,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import random
 import select
 import signal
@@ -24,13 +27,23 @@ import time
 
 from ..i18n import set_language
 from .linux import LinuxNetem, default_runner
-from .profile import Dynamics, has_outages, normalize
+from .profile import Dynamics, Radio, has_outages, normalize, outage_duration
 
 log = logging.getLogger("postscope.netsim.helper")
 REPORT_EVERY_S = 1.0
+RADIO_POLL_S = 0.1
 
 
 def _dry_runner(cmd, stdin=None, check=True):
+    if cmd[:3] == ["tc", "-s", "-j"]:
+        # tests feed fake packet counters through a file (radio wake-up)
+        path = os.environ.get("POSTSCOPE_NETSIM_DRY_PACKETS")
+        try:
+            with open(path, encoding="utf-8") as fh:
+                n = int(fh.read().strip() or 0)
+        except (OSError, TypeError, ValueError):
+            n = 0
+        return subprocess.CompletedProcess(cmd, 0, json.dumps([{"kind": "netem", "handle": "40:", "packets": n}]), "")
     print("DRY", " ".join(cmd), ("<<" + stdin.replace("\n", " ")) if stdin else "", flush=True)
     out = '[{"dev": "eth0"}]' if cmd[:2] == ["ip", "-4"] else "[]"
     return subprocess.CompletedProcess(cmd, 0, out, "")
@@ -76,6 +89,8 @@ def helper_main(port: int, token: str, pid: int, dry_run: bool = False) -> int:
     next_report = 0.0
     next_outage: float | None = None
     outage_end: float | None = None
+    radio: Radio | None = None
+    next_radio = 0.0
     stop = False
 
     def on_signal(*_: object) -> None:
@@ -91,7 +106,8 @@ def helper_main(port: int, token: str, pid: int, dry_run: bool = False) -> int:
         return now + random.uniform(profile["outage_every_min_s"], profile["outage_every_max_s"])
 
     def current(now: float) -> dict | None:
-        return dyn.current(now) if dyn and dyn.active else profile
+        p = dyn.current(now) if dyn and dyn.active else profile
+        return radio.apply_to(p) if radio and p else p
 
     buf = ""
     try:
@@ -104,7 +120,7 @@ def helper_main(port: int, token: str, pid: int, dry_run: bool = False) -> int:
                 values = {k: eff[k] for k in ("rate_kbit", "rate_up_kbit", "latency_ms", "loss_pct")}
                 if values != last_values:
                     try:
-                        net.apply(eff)
+                        net.apply(radio.apply_to(eff) if radio else eff)
                         last_values = values
                     except Exception as e:  # noqa: BLE001 - keep the simulation, stop changing it
                         log.warning("netem change failed, trace/drift stopped: %s", e)
@@ -119,11 +135,24 @@ def helper_main(port: int, token: str, pid: int, dry_run: bool = False) -> int:
                 send({"event": "outage", "active": False})
                 next_outage = plan_outage(now)
             elif outage_end is None and next_outage is not None and now >= next_outage and profile:
-                secs = random.uniform(profile["outage_min_s"], profile["outage_max_s"])
+                secs = outage_duration(profile)
                 outage_end = now + secs
                 next_outage = None
                 net.apply(profile, outage=True)
                 send({"event": "outage", "active": True, "seconds": round(secs, 1)})
+
+            # ---- radio wake-up (not during an outage: afterwards the radio re-attaches) ----
+            if radio and radio.enabled and outage_end is None and now >= next_radio:
+                next_radio = now + RADIO_POLL_S
+                was = radio.extra_ms > 0
+                if radio.update(now, net.packet_count()):
+                    try:
+                        net.apply(current(now))
+                    except Exception as e:  # noqa: BLE001
+                        log.warning("netem change failed, radio wake-up stopped: %s", e)
+                        radio = None
+                    if radio and (radio.extra_ms > 0) != was:
+                        send({"event": "radio", "asleep": radio.extra_ms > 0})
 
             # ---- port filters (port-based classification; cheap /proc read) ----
             net.sync_ports()
@@ -148,6 +177,7 @@ def helper_main(port: int, token: str, pid: int, dry_run: bool = False) -> int:
                     set_language(msg.get("lang"))
                     try:
                         profile = normalize(msg.get("profile"))
+                        radio = Radio(profile, time.time())
                         if net.active:
                             net.apply(profile, outage=outage_end is not None)
                         else:

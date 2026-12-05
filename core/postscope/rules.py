@@ -55,13 +55,15 @@ DEFAULT_PARAMS: dict[str, dict[str, Any]] = {
     # Delivered in one piece at the end (no progressive loading; for that use Chromium throttling)
     "bandwidth": {"kbs": 50},
     # fail a percentage of requests: drop the connection or answer with a status code
-    "fail": {"percent": 50, "mode": "kill", "status": 503, "retry": "allow"},
+    # burst_len > 1: failures come in phases (Gilbert-Elliott, like losses on a bad link): on average
+    # `percent` of the requests fail, about burst_len of them in a row; 0/1 = each request on its own
+    "fail": {"percent": 50, "mode": "kill", "status": 503, "retry": "allow", "burst_len": 0},
     # the server gets and processes the request, its response never reaches the browser:
     # "kill" = connection error right away, "hang" = no answer until hang_s, then disconnect
     # outage_s > 0: at the same moment the "network" fails for that long (see OUTAGE_DEFAULTS)
     # retry (also block, fail, cut_upload): "allow" = the browser's silent retry goes through,
     # "error" = it is cut as well and the app sees the error
-    "drop_response": {"percent": 100, "mode": "kill", "hang_s": 120, "outage_s": 0, "retry": "error",
+    "drop_response": {"percent": 100, "mode": "kill", "hang_s": 120, "outage_s": 0, "retry": "error", "burst_len": 0,
                       "outage_mode": "silent", "outage_scope": "host"},
     # cut the response body after N bytes or to N percent. abort: announce the full length, send the
     # first part and cut the connection (download aborted, the browser sees a network error);
@@ -133,6 +135,11 @@ def normalize_rule(data: dict) -> dict:
         params["retry"] = DEFAULT_PARAMS[action]["retry"]
     if action == "truncate":
         params["abort"] = bool(params.get("abort"))
+    if "burst_len" in params:
+        try:
+            params["burst_len"] = min(1000.0, max(0.0, float(params.get("burst_len") or 0)))
+        except (TypeError, ValueError) as e:
+            raise ValueError(tr("{name} must be a number", name="burst_len")) from e
     if action == "network_switch":
         try:
             params["offline_s"] = min(3600.0, max(0.0, float(params.get("offline_s") or 0)))
@@ -339,6 +346,7 @@ class Rules:
         self.rules: list[dict] = []
         # requests whose connection a rule cut: key -> (time, flow id, retry policy)
         self._cut: dict[tuple[str, str, str], tuple[float, int | None, str]] = {}
+        self._bad: dict[int, bool] = {}  # rule id -> in a bad phase (failures in phases, burst_len)
         # Capture.request, set by the core: lets a rule record a flow before it finishes hanging
         self.capture_now: Callable[[http.HTTPFlow], Awaitable[None]] | None = None
         self._tasks: set[asyncio.Task] = set()  # running broadcasts (the loop only keeps weak references)
@@ -371,6 +379,25 @@ class Rules:
         decision = await self.interceptor.hold(flow, phase, rule["name"], timeout)
         flow.metadata["postscope_rules"][-1] += " (" + tr("held, {decision}", decision=tr(_DECISION_TEXT.get(decision, decision))) + ")"
         return decision == "drop"
+
+    def _roll(self, rule: dict, percent: float) -> bool:
+        """Does this request fail? Independently with `percent`, or in phases (burst_len > 1):
+        Gilbert-Elliott with a bad state that fails every request and a good one that fails none.
+        Mean phase length = burst_len requests, share of failures = percent."""
+        share = min(max(percent, 0.0), 100.0) / 100
+        burst = float(rule["params"].get("burst_len") or 0)
+        if burst <= 1 or share <= 0 or share >= 1:
+            return random.random() < share
+        leave_bad = 1 / burst
+        enter_bad = min(1.0, share * leave_bad / (1 - share))
+        rid = rule.get("id") or 0
+        bad = self._bad.get(rid)
+        if bad is None:
+            bad = random.random() < share  # start in the stationary distribution
+        else:
+            bad = (random.random() >= leave_bad) if bad else (random.random() < enter_bad)
+        self._bad[rid] = bad
+        return bad
 
     # ---------- hits / auto-off ----------
     def _fire(self, flow: http.HTTPFlow, rule: dict, detail: str = "") -> None:
@@ -605,7 +632,7 @@ class Rules:
             await self._cut_upload(flow, rule, p)
             return True
         elif a == "fail":
-            if random.uniform(0, 100) < float(p.get("percent", 0)):
+            if self._roll(rule, float(p.get("percent", 0))):
                 if p.get("mode") == "status":
                     status = int(p.get("status", 503))
                     flow.response = http.Response.make(status, b"", [(b"Content-Type", b"text/plain")])
@@ -695,7 +722,7 @@ class Rules:
             self._fire(flow, rule, f"+{ms:.0f} ms")
             await asyncio.sleep(ms / 1000)
         elif a == "drop_response":
-            if random.uniform(0, 100) >= float(p.get("percent", 100)):
+            if not self._roll(rule, float(p.get("percent", 100))):
                 return False
             extra = _outage_text(p)
             if p.get("mode") == "hang":

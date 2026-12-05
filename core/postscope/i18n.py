@@ -180,6 +180,8 @@ DE: dict[str, str] = {
     # ---------- packet simulation ----------
     "Linux only": "nur Linux",
     "Authorization cancelled or not possible (pkexec)": "Berechtigung abgebrochen oder nicht möglich (pkexec)",
+    "Packet level not possible ({err}), the preset runs as Chromium throttling.":
+        "Paketebene nicht möglich ({err}), die Vorlage läuft als Chromium-Drosselung.",
     "Helper ended (code {code}): {err}": "Helfer beendet (Code {code}): {err}",
     "No password entered in time": "Kein Passwort rechtzeitig eingegeben",
     "Packet simulation not available: {what}": "Paket-Simulation nicht verfügbar: {what}",
