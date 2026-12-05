@@ -1,8 +1,6 @@
 """Detect and launch Chromium / Firefox with an isolated test profile."""
 from __future__ import annotations
 
-from .i18n import tr
-
 import base64
 import hashlib
 import os
@@ -14,6 +12,8 @@ from pathlib import Path
 
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
+
+from .i18n import tr
 
 IS_WIN = sys.platform.startswith("win")
 IS_MAC = sys.platform == "darwin"
@@ -188,7 +188,7 @@ def launch(settings: dict, data_dir: Path, confdir: Path, proxy_port: int) -> di
 
     if kind == "firefox":
         (profile / "user.js").write_text(_firefox_prefs(proxy_port), encoding="utf-8")
-        ok, msg = _firefox_install_cert(profile, ca_pem) if ca_pem.exists() else (False, "CA noch nicht erzeugt")
+        ok, msg = _firefox_install_cert(profile, ca_pem) if ca_pem.exists() else (False, tr("CA not created yet"))
         info["cert_installed"] = ok
         info["cert_message"] = msg
         if not ok:

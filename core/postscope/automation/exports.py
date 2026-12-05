@@ -18,6 +18,12 @@ def _toml_str(v: str) -> str:
     return json.dumps(v, ensure_ascii=False)  # TOML basic strings use the same escapes as JSON
 
 
+def _comment(v: object) -> str:
+    """Text for a single-line comment: a line break in a (possibly imported) test name or selector
+    must not end the comment and turn the rest into code."""
+    return " ".join(str(v).split())
+
+
 def _selenium_key(key: str) -> str:
     special = {"Enter": "ENTER", "Tab": "TAB", "Escape": "ESCAPE", "Backspace": "BACKSPACE", "Delete": "DELETE",
                "ArrowUp": "ARROW_UP", "ArrowDown": "ARROW_DOWN", "ArrowLeft": "ARROW_LEFT", "ArrowRight": "ARROW_RIGHT",
@@ -27,7 +33,7 @@ def _selenium_key(key: str) -> str:
 
 def to_selenium(script: dict, cfg: dict, proxy_port: int, spki: str | None) -> str:
     lines = [
-        f"# PostScope test \"{script['name']}\" as a Selenium script (Python).",
+        f"# PostScope test \"{_comment(script['name'])}\" as a Selenium script (Python).",
         f"# {DISCLAIMER}",
         "# Requires: pip install selenium   (Selenium Manager downloads the matching chromedriver)",
         "import time",
@@ -61,7 +67,7 @@ def to_selenium(script: dict, cfg: dict, proxy_port: int, spki: str | None) -> s
         "            except Exception:",
         "                pass",
         "        if time.time() > end:",
-        "            raise TimeoutError(f\"Element nicht gefunden: {selectors[0]}\")",
+        "            raise TimeoutError(f\"Element not found: {selectors[0]}\")",
         "",
         "",
         "def run(driver):",
@@ -126,7 +132,7 @@ def to_selenium(script: dict, cfg: dict, proxy_port: int, spki: str | None) -> s
         "        for i in range(REPEAT):",
         "            if i:",
         "                time.sleep(PAUSE_BETWEEN_RUNS)",
-        "            print(f\"Lauf {i + 1}/{REPEAT}\")",
+        "            print(f\"Run {i + 1}/{REPEAT}\")",
         "            run(driver)",
         "    finally:",
         "        driver.quit()",
@@ -146,7 +152,7 @@ def to_toml(script: dict, cfg: dict) -> str:
     if steps and steps[0].get("action") == "goto":
         steps = steps[1:]
     out = [
-        f"# PostScope test \"{script['name']}\" in workname1 format.",
+        f"# PostScope test \"{_comment(script['name'])}\" in workname1 format.",
         f"# {DISCLAIMER}",
         f"url = {_toml_str(start)}",
         f"delay_ms = {int(cfg.get('step_delay_ms', 300))}",
@@ -197,7 +203,7 @@ def to_toml(script: dict, cfg: dict) -> str:
         elif a == "eval":
             action(type="eval", script=st.get("script", ""))
         elif a == "assert":
-            out.append(f"# assert {sel} {st.get('text', '')!r} (not available in workname1)")
+            out.append(f"# assert {_comment(sel)} {_comment(repr(st.get('text', '')))} (not available in workname1)")
             out.append("")
     return "\n".join(out)
 

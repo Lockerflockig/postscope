@@ -1,7 +1,6 @@
 """HTTP + WebSocket API for the UI."""
 from __future__ import annotations
 
-import asyncio
 import base64
 import json
 import re
@@ -38,6 +37,18 @@ ALLOWED_ORIGINS = [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
 ]
+# Host header values the API answers to. Anything else is refused: a website that points its
+# own name at 127.0.0.1 (DNS rebinding) would otherwise count as same-origin and could read
+# captured traffic or change settings.
+ALLOWED_HOSTS = {"127.0.0.1", "localhost", "[::1]", "tauri.localhost"}
+
+
+def _host_name(host_header: str) -> str:
+    """Host header without the port ("[::1]:8081" -> "[::1]")."""
+    h = host_header.strip().lower()
+    if h.startswith("["):
+        return h.split("]", 1)[0] + "]"
+    return h.rsplit(":", 1)[0] if ":" in h else h
 
 
 class Hub:
@@ -72,7 +83,9 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
     )
 
     @app.middleware("http")
-    async def csrf_guard(request: Request, call_next):
+    async def guard(request: Request, call_next):
+        if _host_name(request.headers.get("host", "")) not in ALLOWED_HOSTS:
+            return JSONResponse({"detail": "unknown host"}, status_code=403)
         # Websites in the test browser can reach 127.0.0.1. Mutating calls must
         # carry a custom header, which forces a CORS preflight that foreign origins fail.
         if request.url.path.startswith("/api/") and request.method not in ("GET", "HEAD", "OPTIONS"):
@@ -82,10 +95,13 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
 
     store = core.store
     cfg = core.config
+    # Routes that touch the store, rules, intercepts etc. are `async def`: they then run on the
+    # event loop thread like the proxy hooks. Plain `def` routes run in a worker thread; only
+    # use that for work that blocks (subprocesses, DNS) and touches no shared state.
 
     # ---------- status ----------
     @app.get("/api/status")
-    def status() -> dict:
+    async def status() -> dict:
         ca_pem, _ = browser.ca_paths(core.confdir)
         return {
             "app": APP_NAME,
@@ -103,7 +119,7 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
 
     # ---------- settings ----------
     @app.get("/api/settings")
-    def get_settings() -> dict:
+    async def get_settings() -> dict:
         return cfg.values
 
     @app.put("/api/settings")
@@ -153,7 +169,7 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
 
     # ---------- sessions ----------
     @app.get("/api/sessions")
-    def sessions() -> dict:
+    async def sessions() -> dict:
         return {"sessions": store.list_sessions(), "current": store.current_session_id}
 
     @app.post("/api/sessions")
@@ -188,11 +204,11 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
 
     # ---------- flows ----------
     @app.get("/api/flows")
-    def flows(session_id: int | None = None) -> dict:
+    async def flows(session_id: int | None = None) -> dict:
         return {"flows": store.list_flows(session_id)}
 
     @app.get("/api/flows/search")
-    def search_flows(session_id: int, q: str = "") -> dict:
+    async def search_flows(session_id: int, q: str = "") -> dict:
         try:
             hits = store.search_flows(session_id, q)
         except re.error as e:
@@ -200,7 +216,7 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
         return {"hits": {str(k): v for k, v in hits.items()}}
 
     @app.get("/api/flows/{fid}")
-    def flow(fid: int) -> dict[str, Any]:
+    async def flow(fid: int) -> dict[str, Any]:
         f = store.get_flow(fid)
         if not f:
             raise HTTPException(404, tr("Flow not found"))
@@ -256,11 +272,14 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
         return {"session_id": sid, "count": n}
 
     @app.post("/api/export")
-    def export_report(payload: dict = Body(...)) -> Response:
+    async def export_report(payload: dict = Body(...)) -> Response:
         fmt = payload.get("format", "html")
         if fmt not in RENDERERS and fmt != "har":
             raise HTTPException(400, tr("Unknown format: {fmt}", fmt=fmt))
-        ids = [int(i) for i in payload.get("flow_ids", [])]
+        try:
+            ids = [int(i) for i in payload.get("flow_ids", [])]
+        except (TypeError, ValueError) as e:
+            raise HTTPException(400, tr("No requests selected")) from e
         if not ids:
             raise HTTPException(400, tr("No requests selected"))
         mask = {h.lower() for h in cfg["ui"]["mask_list"]} if payload.get("mask", True) else None
@@ -286,14 +305,14 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
             raise HTTPException(400, str(e)) from e
 
     @app.get("/api/flows/{fid}/history")
-    def history(fid: int) -> dict:
+    async def history(fid: int) -> dict:
         f = store.get_flow(fid)
         if not f:
             raise HTTPException(404, tr("Flow not found"))
         return {"history": store.endpoint_history(f["endpoint"], f["ts"])}
 
     @app.get("/api/flows/{fid}/raw/{part}")
-    def raw(fid: int, part: str) -> Response:
+    async def raw(fid: int, part: str) -> Response:
         f = store.get_flow(fid)
         if not f or part not in ("request", "response"):
             raise HTTPException(404)
@@ -309,7 +328,7 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
         return {"rules": rules}
 
     @app.get("/api/rules")
-    def get_rules() -> dict:
+    async def get_rules() -> dict:
         return {"rules": store.list_rules(), "defaults": DEFAULT_PARAMS, "fixed_phase": FIXED_PHASE}
 
     @app.post("/api/rules")
@@ -342,11 +361,9 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
 
     # ---------- intercept ----------
     @app.get("/api/intercepts")
-    def intercepts() -> dict:
+    async def intercepts() -> dict:
         return {"intercepts": core.interceptor.list()}
 
-    # async on purpose: sync routes run in a worker thread, and asyncio.Event.set() (used to
-    # release held flows) must be called from the event loop thread
     @app.post("/api/intercepts/release-all")
     async def release_all() -> dict:
         core.interceptor.release_all()
@@ -363,7 +380,7 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
 
     # ---------- network throttling (Chromium via CDP) ----------
     @app.get("/api/throttle")
-    def get_throttle() -> dict:
+    async def get_throttle() -> dict:
         return core.throttle.status()
 
     @app.put("/api/throttle")
@@ -388,7 +405,7 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
 
     # ---------- scenarios: rules + portable settings + profiles + tests in one file ----------
     @app.post("/api/scenario/export")
-    def scenario_export(payload: dict = Body(...)) -> Response:
+    async def scenario_export(payload: dict = Body(...)) -> Response:
         parts = [p for p in (payload.get("parts") or scenario.PARTS) if p in scenario.PARTS]
         netsim_profile = core.netsim.profile or core.netsim.draft
         data = scenario.build(
@@ -435,7 +452,7 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
 
         if "netsim" in parts and parsed.get("netsim"):
             core.netsim.draft = parsed["netsim"]
-            await core.netsim._changed()
+            await core.netsim.changed()
             done.append(tr("packet simulation profile"))
             notes.append(tr("Packet simulation: the profile is loaded in the dialog, start it there (needs root)."))
 
@@ -464,11 +481,11 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
             res = await coro
         except (RuntimeError, ValueError) as e:
             raise HTTPException(409 if isinstance(e, RuntimeError) else 400, str(e)) from e
-        await seq._changed()
+        await seq.changed()
         return res
 
     @app.get("/api/sequence")
-    def sequence_status() -> dict:
+    async def sequence_status() -> dict:
         return seq.status()
 
     @app.put("/api/sequence")
@@ -495,7 +512,7 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
 
     # ---------- packet simulation (Linux tc netem via root helper) ----------
     @app.get("/api/netsim")
-    def netsim_status() -> dict:
+    async def netsim_status() -> dict:
         return core.netsim.status()
 
     @app.put("/api/netsim")
@@ -522,7 +539,7 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
         return {"scripts": scripts}
 
     @app.get("/api/automation")
-    def automation_status() -> dict:
+    async def automation_status() -> dict:
         return {"status": core.automation.status(), "scripts": store.list_scripts(), "defaults": DEFAULT_RUN}
 
     @app.post("/api/automation/scripts")
@@ -530,7 +547,7 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
         data = payload.get("import") or {}
         if data and data.get("postscope_test") != 1:
             raise HTTPException(400, tr("Not a PostScope test file (JSON export)"))
-        name = (payload.get("name") or data.get("name") or "Neuer Test").strip()
+        name = (payload.get("name") or data.get("name") or tr("New test")).strip()
         sid = store.save_script(name, data.get("steps") or payload.get("steps") or [],
                                 {**DEFAULT_RUN, **(data.get("settings") or payload.get("settings") or {})})
         return {**await _scripts_changed(), "id": sid}
@@ -566,10 +583,10 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
     @app.post("/api/automation/scripts/{sid}/run")
     async def start_run(sid: int, payload: dict = Body(default={})) -> dict:
         s = _script_or_404(sid)
-        cfg = {**DEFAULT_RUN, **s["settings"], **(payload or {})}
-        store.save_script(s["name"], s["steps"], cfg, sid)  # remember the last used settings
+        run_cfg = {**DEFAULT_RUN, **s["settings"], **(payload or {})}
+        store.save_script(s["name"], s["steps"], run_cfg, sid)  # remember the last used settings
         try:
-            return await core.automation.start_run(sid, cfg)
+            return await core.automation.start_run(sid, run_cfg)
         except (RuntimeError, CdpError) as e:
             raise HTTPException(409, str(e)) from e
 
@@ -578,25 +595,23 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
         return await core.automation.stop_run()
 
     @app.get("/api/automation/scripts/{sid}/runs")
-    def script_runs(sid: int) -> dict:
+    async def script_runs(sid: int) -> dict:
         return {"runs": store.list_runs(sid)}
 
     @app.get("/api/automation/scripts/{sid}/export")
-    def export_script(sid: int, format: str = "json") -> Response:
+    async def export_script(sid: int, format: str = "json") -> Response:
         s = _script_or_404(sid)
-        cfg = {**DEFAULT_RUN, **s["settings"]}
+        run_cfg = {**DEFAULT_RUN, **s["settings"]}
         if format == "selenium":
             ca_pem, _ = browser.ca_paths(core.confdir)
             spki = browser.spki_hash(ca_pem) if ca_pem.exists() else None
-            return Response(to_selenium(s, cfg, cfg_proxy_port(), spki), media_type="text/x-python; charset=utf-8")
+            return Response(to_selenium(s, run_cfg, int(cfg["proxy_port"]), spki),
+                            media_type="text/x-python; charset=utf-8")
         if format == "toml":
-            return Response(to_toml(s, cfg), media_type="application/toml; charset=utf-8")
+            return Response(to_toml(s, run_cfg), media_type="application/toml; charset=utf-8")
         if format == "json":
-            return Response(to_json(s, cfg), media_type="application/json")
+            return Response(to_json(s, run_cfg), media_type="application/json")
         raise HTTPException(400, tr("Unknown format: {fmt}", fmt=format))
-
-    def cfg_proxy_port() -> int:
-        return int(cfg["proxy_port"])
 
     # ---------- browser ----------
     @app.get("/api/browser/detect")
@@ -621,15 +636,14 @@ def create_app(core: "Core", ui_dir: Path | None) -> FastAPI:
     @app.websocket("/ws")
     async def ws(websocket: WebSocket):
         origin = websocket.headers.get("origin")
-        if origin and origin not in origins:
+        if (origin and origin not in origins) or _host_name(websocket.headers.get("host", "")) not in ALLOWED_HOSTS:
             await websocket.close(code=1008)
             return
         await websocket.accept()
         core.hub.clients.add(websocket)
         try:
             while True:
-                # we don't expect messages yet; keep the connection open
-                await asyncio.wait_for(websocket.receive_text(), timeout=None)
+                await websocket.receive_text()  # the UI sends nothing; this keeps the connection open
         except (WebSocketDisconnect, RuntimeError):
             pass
         finally:

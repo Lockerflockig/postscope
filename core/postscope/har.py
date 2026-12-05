@@ -97,7 +97,7 @@ def import_har(store: Store, data: dict, name: str, repeat_opts: dict) -> tuple[
     sid = store.create_session(name)
     count = 0
     try:
-        for e in sorted(entries, key=lambda x: _ts(x.get("startedDateTime", ""))):
+        for e in sorted(entries, key=lambda x: _ts(x.get("startedDateTime", "")) if isinstance(x, dict) else 0.0):
             count += _import_entry(store, e, repeat_opts)
     finally:
         store.set_current_session(prev_current)
@@ -105,6 +105,8 @@ def import_har(store: Store, data: dict, name: str, repeat_opts: dict) -> tuple[
 
 
 def _import_entry(store: Store, e: dict, repeat_opts: dict) -> int:
+    if not isinstance(e, dict):
+        return 0
     req = e.get("request") or {}
     resp = e.get("response") or {}
     url = req.get("url", "")
@@ -132,7 +134,10 @@ def _import_entry(store: Store, e: dict, repeat_opts: dict) -> int:
         "size": len(body or b""), "truncated": False, "fp": fingerprint(body, ctype, u.query, repeat_opts),
     })
     fid = summary["id"]
-    status = int(resp.get("status") or 0)
+    try:
+        status = int(resp.get("status") or 0)
+    except (TypeError, ValueError):
+        status = 0
     if status > 0:
         content = resp.get("content") or {}
         rbody = _content(content.get("text"), content.get("encoding"))
@@ -143,7 +148,7 @@ def _import_entry(store: Store, e: dict, repeat_opts: dict) -> int:
             "size": len(rbody) if rbody is not None else int(content.get("size") or 0), "truncated": False,
             "ts": ts + float(e.get("time") or 0) / 1000, "duration_ms": float(e.get("time") or 0),
         })
-    elif e.get("response", {}).get("_error") or status == 0:
+    else:
         store.update_error(fid, (resp.get("_error") or tr("no response in the HAR file"))[:300])
     store.set_timings(fid, timings_from_har(e.get("timings")))
     n = 1

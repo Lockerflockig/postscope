@@ -2,7 +2,7 @@
 
 Run by build.sh / build.ps1 with the venv interpreter, because PyInstaller
 bundles exactly this interpreter (and its ssl module) into postscope-core.
-Only warns, never fails the build. Messages are German like the build scripts.
+Only warns, never fails the build.
 
 Update KNOWN_FIXED when new CPython security releases appear.
 """
@@ -32,11 +32,11 @@ def main() -> int:
     if not outdated:
         return 0
     print()
-    print(f"WARNUNG: Python {v.major}.{v.minor}.{v.micro} ({v.releaselevel}) hat bekannte Sicherheitsluecken,")
-    print("  u. a. CVE-2026-115557: das ssl-Modul akzeptiert kompromittierte Zwischen-CAs.")
-    print("  Dieses Python wird in postscope-core eingebaut.")
-    print(f"  Abhilfe: Python >= {hint} (oder neuere Minor-Version) installieren,")
-    print("  dann core/.venv loeschen, damit sie mit dem neuen Python neu angelegt wird.")
+    print(f"WARNING: Python {v.major}.{v.minor}.{v.micro} ({v.releaselevel}) has known security issues,")
+    print("  e.g. CVE-2026-115557: the ssl module accepts compromised intermediate CAs.")
+    print("  This Python is bundled into postscope-core.")
+    print(f"  Fix: install Python >= {hint} (or a newer minor version),")
+    print("  then delete core/.venv so it is recreated with the new Python.")
     print()
     return 0
 

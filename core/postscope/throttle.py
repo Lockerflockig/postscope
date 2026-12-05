@@ -7,8 +7,6 @@ Firefox is not supported.
 """
 from __future__ import annotations
 
-from .i18n import tr
-
 import asyncio
 import contextlib
 import itertools
@@ -18,6 +16,8 @@ import urllib.request
 from typing import Awaitable, Callable
 
 from websockets.asyncio.client import ClientConnection, connect
+
+from .i18n import tr
 
 log = logging.getLogger("postscope.throttle")
 Broadcast = Callable[[dict], Awaitable[None]]

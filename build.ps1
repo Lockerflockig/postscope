@@ -12,10 +12,10 @@ $Root = $PSScriptRoot
 Set-Location $Root
 
 function Step($msg) { Write-Host "`n==> $msg" -ForegroundColor Cyan }
-function Fail($msg) { Write-Host "FEHLER: $msg" -ForegroundColor Red; exit 1 }
+function Fail($msg) { Write-Host "ERROR: $msg" -ForegroundColor Red; exit 1 }
 
 # ---------- tool checks ----------
-Step "Pruefe Werkzeuge"
+Step "Checking tools"
 $pyExe = $null
 $pyArgs = @()
 foreach ($cand in @("py -3.14", "py -3.13", "py -3.12", "python", "python3")) {
@@ -28,22 +28,22 @@ foreach ($cand in @("py -3.14", "py -3.13", "py -3.12", "python", "python3")) {
         if ($LASTEXITCODE -eq 0 -and $ver -and ([version]"$ver" -ge [version]"3.12")) { $pyExe = $exe; $pyArgs = $extra; break }
     } catch { }
 }
-if (-not $pyExe) { Fail "Python >= 3.12 nicht gefunden (https://www.python.org/downloads/)" }
+if (-not $pyExe) { Fail "Python >= 3.12 not found (https://www.python.org/downloads/)" }
 Write-Host "Python: $pyExe $($pyArgs -join ' ')"
 if (-not $CoreOnly) {
-    if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Fail "Node.js nicht gefunden (https://nodejs.org)" }
-    if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { Fail "Rust/cargo nicht gefunden (https://rustup.rs)" }
+    if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Fail "Node.js not found (https://nodejs.org)" }
+    if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { Fail "Rust/cargo not found (https://rustup.rs)" }
     Write-Host "Node: $(node --version)  Rust: $(rustc --version)"
 }
 
 # ---------- UI (needed first: it gets bundled into the core for headless mode) ----------
 if (-not $CoreOnly -or -not (Test-Path "dist\index.html")) {
     if (Get-Command npm -ErrorAction SilentlyContinue) {
-        Step "Installiere npm-Pakete und baue UI"
+        Step "Installing npm packages and building the UI"
         if (Test-Path "package-lock.json") { npm ci } else { npm install }
-        if ($LASTEXITCODE -ne 0) { Fail "npm install fehlgeschlagen" }
+        if ($LASTEXITCODE -ne 0) { Fail "npm install failed" }
         npm run build
-        if ($LASTEXITCODE -ne 0) { Fail "UI-Build fehlgeschlagen" }
+        if ($LASTEXITCODE -ne 0) { Fail "UI build failed" }
     }
 }
 
@@ -51,33 +51,33 @@ if (-not $CoreOnly -or -not (Test-Path "dist\index.html")) {
 $triple = (rustc -vV | Select-String "^host: ").ToString().Substring(6).Trim()
 $sidecar = "src-tauri\binaries\postscope-core-$triple.exe"
 if (-not $SkipCore) {
-    Step "Baue Kern (Python-venv + PyInstaller)"
+    Step "Building the core (Python venv + PyInstaller)"
     $venvPy = "core\.venv\Scripts\python.exe"
     if (-not (Test-Path $venvPy)) {
         & $pyExe @pyArgs -m venv core\.venv
-        if ($LASTEXITCODE -ne 0) { Fail "venv konnte nicht erstellt werden" }
+        if ($LASTEXITCODE -ne 0) { Fail "could not create the venv" }
     }
     & $venvPy core\pycheck.py
     & $venvPy -m pip install --upgrade pip --quiet
     & $venvPy -m pip install -r core\requirements.txt --quiet
-    if ($LASTEXITCODE -ne 0) { Fail "pip install fehlgeschlagen" }
+    if ($LASTEXITCODE -ne 0) { Fail "pip install failed" }
     Push-Location core
     & .\.venv\Scripts\pyinstaller.exe --noconfirm --clean --distpath dist --workpath build postscope-core.spec
     $rc = $LASTEXITCODE
     Pop-Location
-    if ($rc -ne 0) { Fail "PyInstaller fehlgeschlagen" }
+    if ($rc -ne 0) { Fail "PyInstaller failed" }
     New-Item -ItemType Directory -Force -Path "src-tauri\binaries" | Out-Null
     Copy-Item "core\dist\postscope-core.exe" $sidecar -Force
-    Write-Host "Kern: $sidecar"
+    Write-Host "Core: $sidecar"
 }
-if ($CoreOnly) { Write-Host "`nFertig (nur Kern)." -ForegroundColor Green; exit 0 }
-if (-not (Test-Path $sidecar)) { Fail "$sidecar fehlt - ohne -SkipCore bauen" }
+if ($CoreOnly) { Write-Host "`nDone (core only)." -ForegroundColor Green; exit 0 }
+if (-not (Test-Path $sidecar)) { Fail "$sidecar is missing - build without -SkipCore" }
 
 # ---------- app ----------
-Step "Baue Tauri-App"
+Step "Building the Tauri app"
 npx tauri build
-if ($LASTEXITCODE -ne 0) { Fail "Tauri-Build fehlgeschlagen" }
+if ($LASTEXITCODE -ne 0) { Fail "Tauri build failed" }
 
-Write-Host "`nFertig. Installer:" -ForegroundColor Green
+Write-Host "`nDone. Installers:" -ForegroundColor Green
 Get-ChildItem "src-tauri\target\release\bundle" -Recurse -Include *.msi, *-setup.exe | ForEach-Object { Write-Host "  $($_.FullName)" }
-Write-Host "Ohne Installation starten: src-tauri\target\release\postscope.exe"
+Write-Host "Run without installing: src-tauri\target\release\postscope.exe"

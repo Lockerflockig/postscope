@@ -46,6 +46,7 @@ class NetSim:
         self._proc: asyncio.subprocess.Process | None = None
         self._writer: asyncio.StreamWriter | None = None
         self._replies: asyncio.Queue[dict] = asyncio.Queue()
+        self._reader: asyncio.Task | None = None
         self._lock = asyncio.Lock()
 
     # ---------- status ----------
@@ -71,7 +72,7 @@ class NetSim:
             "presets": PRESETS,
         }
 
-    async def _changed(self) -> None:
+    async def changed(self) -> None:
         if self.broadcast:
             await self.broadcast({"type": "netsim", "netsim": self.status()})
 
@@ -141,7 +142,7 @@ class NetSim:
                 self._proc.kill()
                 raise RuntimeError(tr("No password entered in time"))
             reader, self._writer = connected.result()
-            asyncio.create_task(self._read_events(reader))
+            self._reader = asyncio.create_task(self._read_events(reader))
         finally:
             server.close()
 
@@ -150,10 +151,14 @@ class NetSim:
             line = await reader.readline()
             if not line:
                 break
-            msg = json.loads(line)
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                log.warning("netsim helper sent invalid line: %r", line[:200])
+                continue
             if msg.get("event") == "outage":
                 self.outage_until = time.time() + msg.get("seconds", 0) if msg.get("active") else None
-                await self._changed()
+                await self.changed()
             elif msg.get("event") == "stopped":
                 if msg.get("errors"):
                     self.error = "; ".join(msg["errors"])[:500]
@@ -163,7 +168,7 @@ class NetSim:
         self.running = False
         self.outage_until = None
         self._writer = None
-        await self._changed()
+        await self.changed()
 
     async def _send(self, obj: dict) -> dict:
         assert self._writer is not None
@@ -181,7 +186,7 @@ class NetSim:
             prof = normalize(profile)
             if self._writer is None:
                 self.starting = True
-                await self._changed()
+                await self.changed()
                 try:
                     await self._start_helper()
                 except Exception as e:  # noqa: BLE001
@@ -198,13 +203,13 @@ class NetSim:
             self.interfaces = reply.get("interfaces", [])
             self.mode = reply.get("mode", "")
             self.running = True
-            await self._changed()
+            await self.changed()
             return self.status()
 
     async def stop(self) -> dict:
         async with self._lock:
             await self._stop_locked()
-            await self._changed()
+            await self.changed()
             return self.status()
 
     async def _stop_locked(self) -> None:

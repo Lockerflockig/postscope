@@ -1,0 +1,100 @@
+# Builds PostScope for Linux (x86_64) and publishes a GitHub release.
+#
+#   git tag v0.2.0 && git push origin v0.2.0   -> build + release "PostScope 0.2.0"
+#   Actions tab -> "Release (Linux)" -> Run      -> build only, packages as workflow artifacts
+#
+# The tag must match the version in package.json / tauri.conf.json / Cargo.toml / config.py.
+name: Release (Linux)
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    # oldest supported runner: the AppImage then also runs on older distributions (glibc)
+    runs-on: ubuntu-22.04
+    env:
+      # AppImage tooling runs without FUSE on the runner
+      APPIMAGE_EXTRACT_AND_RUN: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check version
+        id: version
+        run: |
+          set -euo pipefail
+          v_pkg=$(node -p "require('./package.json').version")
+          v_tauri=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          v_cargo=$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -1)
+          v_core=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' core/postscope/config.py)
+          echo "package.json=$v_pkg tauri.conf.json=$v_tauri Cargo.toml=$v_cargo config.py=$v_core"
+          if [[ "$v_pkg" != "$v_tauri" || "$v_pkg" != "$v_cargo" || "$v_pkg" != "$v_core" ]]; then
+            echo "::error::Version numbers differ"; exit 1
+          fi
+          if [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" != "v$v_pkg" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $v_pkg"; exit 1
+          fi
+          echo "version=$v_pkg" >> "$GITHUB_OUTPUT"
+
+      - name: System packages (Tauri / WebKitGTK)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev patchelf rpm
+
+      - uses: actions/setup-python@v5
+        with:
+          # newest patch release of 3.13: PyInstaller bundles this interpreter (and its ssl module)
+          python-version: "3.13"
+          check-latest: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Build (core + UI + deb/rpm/AppImage)
+        run: bash build.sh --bundles deb,rpm,appimage
+
+      - name: Collect packages
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          find src-tauri/target/release/bundle -maxdepth 2 -type f \
+            \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) -exec cp {} out/ \;
+          # standalone core (headless mode: proxy + API + UI in the browser, no desktop shell)
+          cp core/dist/postscope-core "out/postscope-core-${{ steps.version.outputs.version }}-linux-x86_64"
+          (cd out && sha256sum * > SHA256SUMS.txt)
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: postscope-${{ steps.version.outputs.version }}-linux
+          path: out/*
+          if-no-files-found: error
+
+      - name: Create release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" out/* \
+            --title "PostScope ${{ steps.version.outputs.version }}" \
+            --generate-notes \
+            --verify-tag

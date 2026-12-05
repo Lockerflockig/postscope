@@ -62,7 +62,7 @@ class Sequence:
             "error": self.error,
         }
 
-    async def _changed(self) -> None:
+    async def changed(self) -> None:
         await self.core.hub.broadcast({"type": "sequence", "sequence": self.status()})
 
     def load(self, items: list[dict], use_settings: bool) -> dict:
@@ -158,7 +158,7 @@ class Sequence:
             self.running = False
             self.index = -1
             self.busy = False
-        await self._changed()
+        await self.changed()
         return self.status()
 
     # ---------- activation ----------
@@ -166,7 +166,7 @@ class Sequence:
         async with self._lock:
             self.busy = True
             self.index = i
-            await self._changed()
+            await self.changed()
             it = self.items[i]
             p = it["parsed"]
             notes: list[str] = [m for _, m in p.get("problems", [])]
@@ -214,7 +214,7 @@ class Sequence:
                 notes.append(tr("error: {err}", err=e))
             self.notes[i] = notes
             self.busy = False
-        await self._changed()
+        await self.changed()
 
     # ---------- automatic mode ----------
     async def _auto_loop(self, start: int) -> None:
@@ -229,7 +229,7 @@ class Sequence:
                     await self.core.automation.start_run(auto["script_id"], cfg)
                 except Exception as e:  # noqa: BLE001
                     self.error = tr("Test could not be started: {err}", err=e)
-                    await self._changed()
+                    await self.changed()
                     return  # stays on this scenario; the user can continue by hand or stop
                 while self.core.automation.mode == "running":
                     await asyncio.sleep(0.5)
@@ -241,4 +241,4 @@ class Sequence:
         except Exception as e:  # noqa: BLE001
             log.exception("sequence auto mode failed")
             self.error = str(e)
-            await self._changed()
+            await self.changed()

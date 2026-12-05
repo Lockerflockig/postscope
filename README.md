@@ -2,7 +2,7 @@
 
 Desktop tool for capturing, analysing and manipulating the HTTP and WebSocket traffic of a test browser, built for debugging and reproducing hard-to-catch client/server problems.
 
-Architecture: **Tauri 2** (Rust shell) + **Vue 3** (UI) + **Python core** with **mitmproxy** (proxy, storage, API) as a sidecar. Details: [CLAUDE.md](CLAUDE.md), roadmap: [PLAN.md](PLAN.md).
+Architecture: **Tauri 2** (Rust shell) + **Vue 3** (UI) + **Python core** with **mitmproxy** (proxy, storage, API) as a sidecar, see [Architecture](#architecture).
 
 The UI is in English; German can be switched on under Settings → Display → Language.
 
@@ -37,6 +37,10 @@ The UI is in English; German can be switched on under Settings → Display → L
 
 **Reports**
 - Export selected requests as HTML, Markdown, JSON or HAR, with comments, diffs and header masking
+
+## Download
+
+Linux builds (`.deb`, `.rpm`, `.AppImage` and the standalone core for headless mode) are attached to each [release](https://github.com/Lockerflockig/postscope/releases). Windows and macOS: build it yourself, see below.
 
 ## Requirements
 
@@ -100,7 +104,7 @@ The core ships the UI and also runs without the desktop app, e.g. on another mac
 core/dist/postscope-core            # then open http://127.0.0.1:8081 in a browser
 core/dist/postscope-core --help     # options: --data-dir, --proxy-port, --api-port
 ```
-Proxy and API only listen on `127.0.0.1`.
+Proxy and API only listen on `127.0.0.1` (the proxy listens on all interfaces only while LAN mode is on).
 
 ## Development
 
@@ -114,6 +118,46 @@ npm run typecheck
 ```
 
 Packet simulation without root (prints the commands only): `POSTSCOPE_NETSIM_DRYRUN=1`. It only replaces the kernel's default qdiscs; if an interface has its own traffic-control setup (cake, htb, clsact, …), the simulation refuses to start instead of touching it.
+
+Texts: English is the source language. UI texts go through `t("English text")` (`src/i18n.ts`) with the German table in `src/i18n/de.ts`; core messages through `tr("English text")` with the table `DE` in `core/postscope/i18n.py`.
+
+### Releases
+
+The version number lives in `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `core/postscope/config.py` (keep them equal). Pushing a tag `vX.Y.Z` runs [`.github/workflows/release-linux.yml`](.github/workflows/release-linux.yml), which builds the Linux packages and publishes them as a GitHub release. The workflow can also be started by hand (Actions tab); it then only builds and keeps the packages as workflow artifacts.
+
+```bash
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+## Architecture
+
+```
+Tauri (src-tauri/, Rust)        starts the core as a sidecar, saves files, opens the "Held" window
+ └─ postscope-core              Python, one PyInstaller binary built from core/
+     ├─ mitmproxy               proxy 127.0.0.1:8080; addons: LanGuard → Rules → Capture
+     ├─ FastAPI + WebSocket     API 127.0.0.1:8081 (core/postscope/api.py), live updates to the UI
+     ├─ SQLite                  sessions, requests, rules, tests (core/postscope/store.py)
+     └─ UI as static files      headless mode (the built dist/ is packed into the binary)
+Vue UI (src/)                   talks to the core over HTTP/WebSocket only
+```
+
+- Proxy and API share one asyncio event loop. API routes that touch shared state are `async def`; held (intercepted) requests wait inside the Rules addon until the UI decides.
+- The core exits when the desktop app closes its stdin (`--watch-stdin`), even if the app crashes.
+- The API only answers to `Host: 127.0.0.1/localhost` (no DNS rebinding), mutating calls need the header `X-PostScope: 1` (websites in the test browser can reach 127.0.0.1), the WebSocket checks the origin.
+- The desktop app reads only `api_port` from `config.json`; `--proxy-port`/`--api-port` on the command line apply to that run only.
+
+Things to know:
+- mitmproxy 12 needs Python ≥ 3.12. A new proxy port is applied through the mode string (`regular@PORT`, `upstream:URL@…`), not `listen_port`.
+- Chromium bypasses the proxy for localhost unless started with `--proxy-bypass-list=<-loopback>`; Firefox needs `network.proxy.allow_hijacking_localhost`.
+- mitmproxy signs leaf certificates with the CA key pair, so the leaf SPKI equals the CA SPKI; Chromium's `--ignore-certificate-errors-spki-list` relies on that.
+- Windows ships an unrelated `certutil.exe`; NSS `certutil` is only used on Linux/macOS.
+- Tauri sidecars need the target triple in the file name (`src-tauri/binaries/postscope-core-<triple>`); the build scripts do that.
+- The Rust crate `tauri` and npm `@tauri-apps/api` must have the same minor version (pinned to 2.12 because of the 2.x plugins); upgrade both together.
+- Browser throttling and test automation need a Chromium started through PostScope (DevTools port).
+- FastAPI: fixed paths like `/api/flows/search` must be declared before `/api/flows/{fid}`.
+- mitmproxy reads a request completely before forwarding it; the `cut_upload` rule therefore opens its own connection to the server (`core/postscope/partial.py`).
+- mitmproxy opens HTTPS server connections at CONNECT time, so connect/TLS times are assigned to the first request per server connection.
+- Testing with curl: an environment `NO_PROXY` may exclude 127.0.0.1, use `curl --noproxy '' -x http://127.0.0.1:8080 …`.
 
 ## Data
 

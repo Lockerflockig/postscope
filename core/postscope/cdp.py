@@ -1,8 +1,6 @@
 """Minimal Chrome DevTools Protocol client: commands with replies + event callbacks."""
 from __future__ import annotations
 
-from .i18n import tr
-
 import asyncio
 import contextlib
 import itertools
@@ -11,6 +9,8 @@ import urllib.request
 from typing import Any, Callable
 
 from websockets.asyncio.client import ClientConnection, connect
+
+from .i18n import tr
 
 
 class CdpError(RuntimeError):
@@ -46,6 +46,7 @@ class CdpSession:
         self._ids = itertools.count(1)
         self._waiting: dict[int, asyncio.Future] = {}
         self._handlers: dict[str, list[Callable[[dict], Any]]] = {}
+        self._tasks: set[asyncio.Task] = set()  # running async event handlers
         self._reader = asyncio.create_task(self._read())
         self.closed = asyncio.Event()
 
@@ -70,7 +71,9 @@ class CdpSession:
                     try:
                         r = h(msg.get("params", {}))
                         if asyncio.iscoroutine(r):
-                            asyncio.create_task(r)
+                            task = asyncio.create_task(r)
+                            self._tasks.add(task)
+                            task.add_done_callback(self._tasks.discard)
                     except Exception:  # noqa: BLE001 - a broken handler must not kill the session
                         pass
         except Exception:  # noqa: BLE001
@@ -103,7 +106,7 @@ class CdpSession:
                                                  "returnByValue": True}, timeout)
         if "exceptionDetails" in r:
             d = r["exceptionDetails"]
-            text = (d.get("exception") or {}).get("description") or d.get("text") or "JS-Fehler"
+            text = (d.get("exception") or {}).get("description") or d.get("text") or "JS error"
             raise CdpError(text.splitlines()[0])
         return (r.get("result") or {}).get("value")
 

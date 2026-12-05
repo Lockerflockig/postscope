@@ -35,8 +35,7 @@ async function pickFiles(e: Event) {
       toast(t("Not a PostScope scenario file") + `: ${f.name}`, "error");
     }
   }
-  const base = pending.value.length ? pending.value : [];
-  pending.value = [...base, ...add];
+  pending.value = [...pending.value, ...add];
 }
 
 function move(i: number, d: number) {
@@ -116,7 +115,7 @@ async function stop() {
         <label class="field inline"><span>{{ t("then wait (s)") }}</span><input v-model.number="waitS" type="number" min="0" /></label>
       </div>
       <small v-if="autoOn" class="dim">{{ t("Wait at least as long as the dead zone plus the app's retries. Needs the test browser started via PostScope.") }}</small>
-      <small v-if="!state.scripts.length" class="dim">{{ t("For the automatic mode record the sale once under Automation.") }}</small>
+      <small v-if="!state.scripts.length" class="dim">{{ t("For the automatic mode record the user flow once under Automation.") }}</small>
     </fieldset>
 
     <div v-if="seq.error" class="au-warn">{{ seq.error }}</div>

@@ -15,7 +15,8 @@ export function flowUrl(f: FlowDetail): string {
 /** body = decoded request body bytes (as stored by the core) */
 export function toCurl(f: FlowDetail, body: Uint8Array | null): string {
   // one option per line
-  const parts = [(f.method !== "GET" || (body && body.length) ? `curl -X ${f.method} ` : "curl ") + shQuote(flowUrl(f))];
+  // the method is quoted too: HTTP allows characters like ` $ | & in method names
+  const parts = [(f.method !== "GET" || (body && body.length) ? `curl -X ${shQuote(f.method)} ` : "curl ") + shQuote(flowUrl(f))];
   let compressed = false;
   for (const [k, v] of f.req_headers) {
     const lk = k.toLowerCase();

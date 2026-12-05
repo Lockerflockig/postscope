@@ -48,6 +48,8 @@ def normalize(p: dict | None) -> dict:
             f = float(v)
         except (TypeError, ValueError):
             continue
+        if f != f:  # NaN
+            continue
         lo, hi = _LIMITS[k]
         f = min(max(f, lo), hi)
         out[k] = int(f) if isinstance(DEFAULT[k], int) else round(f, 3)

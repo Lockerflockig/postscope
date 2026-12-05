@@ -96,6 +96,10 @@ def phases_text(p: dict | None) -> str:
     return " · ".join(parts)
 
 
+def _default_port(f: dict) -> bool:
+    return (f["scheme"] in ("https", "wss") and f["port"] == 443) or (f["scheme"] in ("http", "ws") and f["port"] == 80)
+
+
 def collect(store: Store, flow_ids: list[int], fields: dict, mask: set[str] | None, ui: dict | None = None) -> list[dict]:
     items = []
     for fid in flow_ids:
@@ -106,7 +110,7 @@ def collect(store: Store, flow_ids: list[int], fields: dict, mask: set[str] | No
             "id": f["id"],
             "kind": f["kind"],
             "method": f["method"],
-            "url": f"{f['scheme']}://{f['host']}{'' if f['port'] in (80, 443) else ':' + str(f['port'])}{f['path']}"
+            "url": f"{f['scheme']}://{f['host']}{'' if _default_port(f) else ':' + str(f['port'])}{f['path']}"
             + (f"?{f['query']}" if f["query"] else ""),
             "endpoint": f["endpoint"],
             "time": fmt_ts(f["ts"], ui),

@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 from mitmproxy import http
 
-from .capture import _match_one
+from .capture import match_pattern, is_own_api
 from .config import Config
 from .intercept import Interceptor
 from .store import Store
@@ -120,7 +120,7 @@ def rule_matches(rule: dict, method: str, url: str, host_path: str) -> bool:
         return False
     if rule["methods"] and method.upper() not in rule["methods"]:
         return False
-    return not rule["pattern"] or _match_one(rule["pattern"], url, host_path)
+    return not rule["pattern"] or match_pattern(rule["pattern"], url, host_path)
 
 
 def apply_header_lines(headers: http.Headers, text: str) -> list[str]:
@@ -246,6 +246,7 @@ class Rules:
         self.rules: list[dict] = []
         # Capture.request, set by the core: lets a rule record a flow before it finishes hanging
         self.capture_now: Callable[[http.HTTPFlow], Awaitable[None]] | None = None
+        self._tasks: set[asyncio.Task] = set()  # running broadcasts (the loop only keeps weak references)
         self.reload()
 
     def reload(self) -> None:
@@ -253,7 +254,7 @@ class Rules:
 
     def _matching(self, flow: http.HTTPFlow, phase: str) -> list[dict]:
         req = flow.request
-        if req.host in ("127.0.0.1", "localhost") and req.port == self.config["api_port"]:
+        if is_own_api(req, self.config["api_port"]):
             return []
         host_path = f"{req.pretty_host}{req.path.split('?', 1)[0]}"
         url = req.pretty_url
@@ -285,7 +286,9 @@ class Rules:
             rule["enabled"] = False
         self.store.record_rule_hit(rule["id"], rule["hits"], off)
         if self.broadcast:
-            asyncio.get_running_loop().create_task(self.broadcast({"type": "rules", "rules": self.store.list_rules()}))
+            task = asyncio.get_running_loop().create_task(self.broadcast({"type": "rules", "rules": self.store.list_rules()}))
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
 
     async def _cut_upload(self, flow: http.HTTPFlow, rule: dict, p: dict) -> None:
         """Dead zone during the upload (see partial.py). The browser's request hangs for hang_s and

@@ -38,7 +38,7 @@ def normalize_path(path: str) -> str:
     return "/".join(out) or "/"
 
 
-def _match_one(pattern: str, url: str, host_path: str) -> bool:
+def match_pattern(pattern: str, url: str, host_path: str) -> bool:
     pattern = pattern.strip()
     if not pattern:
         return False
@@ -60,9 +60,9 @@ def flow_matches(cfg: dict, method: str | None, url: str, host_path: str) -> boo
         return False
     include = [p for p in cfg.get("include", []) if p.strip()]
     exclude = [p for p in cfg.get("exclude", []) if p.strip()]
-    if include and not any(_match_one(p, url, host_path) for p in include):
+    if include and not any(match_pattern(p, url, host_path) for p in include):
         return False
-    if any(_match_one(p, url, host_path) for p in exclude):
+    if any(match_pattern(p, url, host_path) for p in exclude):
         return False
     return True
 
@@ -110,6 +110,11 @@ def timings(flow: http.HTTPFlow, first_on_conn: bool) -> dict | None:
     return {k: v for k, v in t.items() if v is not None}
 
 
+def is_own_api(req: http.Request, api_port: int) -> bool:
+    """Requests to PostScope's own API/UI are never recorded or manipulated."""
+    return req.port == api_port and req.host in ("127.0.0.1", "localhost", "::1")
+
+
 def _client(flow: http.HTTPFlow) -> str | None:
     """Sender IP, only when it isn't this PC (other devices in LAN mode)."""
     peer = flow.client_conn.peername[0] if flow.client_conn and flow.client_conn.peername else ""
@@ -154,7 +159,7 @@ class Capture:
             return
         req = flow.request
         # Don't record traffic to our own API/UI
-        if req.host in ("127.0.0.1", "localhost") and req.port == self.config["api_port"]:
+        if is_own_api(req, self.config["api_port"]):
             return
         host_path = f"{req.pretty_host}{req.path.split('?', 1)[0]}"
         url = req.pretty_url
@@ -271,7 +276,7 @@ class Capture:
         if (dirs == "client" and not msg.from_client) or (dirs == "server" and msg.from_client):
             return
         req = flow.request
-        if req.host in ("127.0.0.1", "localhost") and req.port == self.config["api_port"]:
+        if is_own_api(req, self.config["api_port"]):
             return
         path_only, _, query = req.path.partition("?")
         if not flow_matches(cap, None, req.pretty_url, f"{req.pretty_host}{path_only}"):

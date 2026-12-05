@@ -381,7 +381,7 @@ export const de: Record<string, string> = {
   "then wait (s)": "danach warten (s)",
   "Wait at least as long as the dead zone plus the app's retries. Needs the test browser started via PostScope.":
     "Mindestens so lange wie Funkloch plus Wiederholversuche der App warten. Braucht den über PostScope gestarteten Testbrowser.",
-  "For the automatic mode record the sale once under Automation.": "Für den Automatik-Modus den Verkauf einmal unter Automation aufnehmen.",
+  "For the automatic mode record the user flow once under Automation.": "Für den Automatik-Modus den Ablauf einmal unter Automation aufnehmen.",
   "Stop sequence": "Abfolge stoppen",
   "Start sequence": "Abfolge starten",
   auto: "auto",

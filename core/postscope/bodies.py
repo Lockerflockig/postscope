@@ -17,6 +17,16 @@ def _is_text(data: bytes) -> str | None:
         return None
 
 
+def _reject_constant(name: str) -> None:
+    raise ValueError(f"not JSON: {name}")
+
+
+def _json(text: str):
+    """Strict JSON: NaN/Infinity are rejected (the body is then shown as text), because the
+    API's JSON encoder can't send them to the UI."""
+    return json.loads(text, parse_constant=_reject_constant)
+
+
 def _form_to_obj(pairs: list[tuple[str, str]]) -> dict:
     out: dict = {}
     for k, v in pairs:
@@ -46,14 +56,14 @@ def body_view(data: bytes | None, ctype: str, truncated: bool = False) -> dict:
 
         prefix, payload = strip_socketio(text)
         try:
-            return {**base, "kind": "json", "data": json.loads(payload), "text": text, "prefix": prefix}
+            return {**base, "kind": "json", "data": _json(payload), "text": text, "prefix": prefix}
         except ValueError:
             pass
 
     # JSON (also when content-type lies)
     if text is not None and ("json" in ctype_l or text.lstrip()[:1] in ("{", "[")):
         try:
-            return {**base, "kind": "json", "data": json.loads(text), "text": text}
+            return {**base, "kind": "json", "data": _json(text), "text": text}
         except ValueError:
             pass
 
@@ -63,7 +73,7 @@ def body_view(data: bytes | None, ctype: str, truncated: bool = False) -> dict:
         for k, v in obj.items():
             if isinstance(v, str) and v[:1] in ("{", "["):
                 try:
-                    obj[k] = json.loads(v)
+                    obj[k] = _json(v)
                 except ValueError:
                     pass
         return {**base, "kind": "form", "data": obj, "text": text}

@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import type { SequenceStatus } from "../types";
 import { computed, ref } from "vue";
 import { api } from "../api";
 import { t } from "../i18n";
 import { askConfirm, askText, loadFlows, loadSessions, run, state, toast, viewSession } from "../state";
-import type { ThrottleStatus } from "../types";
+import type { SequenceStatus, ThrottleStatus } from "../types";
 
 const viewingCurrent = computed(() => state.viewSessionId === state.currentSessionId);
 const activeRules = computed(() => state.rules.filter((r) => r.enabled).length);

@@ -133,11 +133,11 @@ class Core:
 
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="postscope-core", description=f"{APP_NAME} core (proxy + API)")
-    p.add_argument("--data-dir", type=Path, default=None, help="Datenverzeichnis (Config, DB, Zertifikate)")
-    p.add_argument("--ui-dir", type=Path, default=None, help="Gebaute UI ausliefern (Headless-Modus)")
+    p.add_argument("--data-dir", type=Path, default=None, help="data directory (config, database, certificates)")
+    p.add_argument("--ui-dir", type=Path, default=None, help="serve the built UI from this folder (headless mode)")
     p.add_argument("--proxy-port", type=int, default=None)
     p.add_argument("--api-port", type=int, default=None)
-    p.add_argument("--watch-stdin", action="store_true", help="Beenden wenn stdin geschlossen wird (Sidecar)")
+    p.add_argument("--watch-stdin", action="store_true", help="exit when stdin is closed (sidecar of the desktop app)")
     # internal: root helper for the packet simulation (started via pkexec by the core itself)
     p.add_argument("--netem-helper", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--ctl-port", type=int, help=argparse.SUPPRESS)
@@ -155,9 +155,9 @@ def main(argv: list[str] | None = None) -> None:
     logging.getLogger("mitmproxy.proxy.server").setLevel(logging.WARNING)
     core = Core(args.data_dir or default_data_dir())
     if args.proxy_port:
-        core.config.values["proxy_port"] = args.proxy_port
+        core.config.set_temporary("proxy_port", args.proxy_port)
     if args.api_port:
-        core.config.values["api_port"] = args.api_port
+        core.config.set_temporary("api_port", args.api_port)
 
     ui_dir = args.ui_dir
     if ui_dir is None:

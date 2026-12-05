@@ -54,7 +54,7 @@ async fn open_intercept_window(app: tauri::AppHandle) -> Result<(), String> {
         return w.set_focus().map_err(|e| e.to_string());
     }
     tauri::WebviewWindowBuilder::new(&app, "intercept", tauri::WebviewUrl::App("index.html?view=intercept".into()))
-        .title("PostScope – Angehalten")
+        .title("PostScope – Held")
         .inner_size(1100.0, 800.0)
         .min_inner_size(600.0, 400.0)
         .build()
@@ -68,7 +68,7 @@ async fn open_intercept_window(app: tauri::AppHandle) -> Result<(), String> {
 async fn save_file(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
     let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
-        return Err("save_file erwartet Binärdaten".into());
+        return Err("save_file expects binary data".into());
     };
     let name = request
         .headers()
@@ -87,7 +87,7 @@ async fn save_file(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> R
 fn start_core(app: &tauri::AppHandle, data_dir: &PathBuf) -> Result<(), String> {
     // For development: run the core yourself (python core/run.py) and set this variable
     if std::env::var_os("POSTSCOPE_EXTERNAL_CORE").is_some() {
-        push_log(&app.state::<CoreState>(), "POSTSCOPE_EXTERNAL_CORE gesetzt: Kern wird nicht gestartet".into());
+        push_log(&app.state::<CoreState>(), "POSTSCOPE_EXTERNAL_CORE is set: not starting the core".into());
         return Ok(());
     }
     let cmd = app
@@ -110,9 +110,9 @@ fn start_core(app: &tauri::AppHandle, data_dir: &PathBuf) -> Result<(), String> 
                 CommandEvent::Stdout(b) | CommandEvent::Stderr(b) => {
                     push_log(&state, String::from_utf8_lossy(&b).to_string())
                 }
-                CommandEvent::Error(e) => push_log(&state, format!("Fehler: {e}")),
+                CommandEvent::Error(e) => push_log(&state, format!("error: {e}")),
                 CommandEvent::Terminated(t) => {
-                    push_log(&state, format!("Kern beendet (code {:?}, signal {:?})", t.code, t.signal));
+                    push_log(&state, format!("core exited (code {:?}, signal {:?})", t.code, t.signal));
                     *state.child.lock().unwrap() = None;
                 }
                 _ => {}
@@ -136,7 +136,7 @@ pub fn run() {
                 log: Mutex::new(VecDeque::new()),
             });
             if let Err(e) = start_core(app.handle(), &data_dir) {
-                push_log(&app.state::<CoreState>(), format!("Kern konnte nicht gestartet werden: {e}"));
+                push_log(&app.state::<CoreState>(), format!("could not start the core: {e}"));
             }
             Ok(())
         })

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "PostScope"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 DEFAULTS: dict[str, Any] = {
     "proxy_port": 8080,
@@ -47,7 +47,7 @@ DEFAULTS: dict[str, Any] = {
         # Chromium: DevTools port for network throttling (127.0.0.1 only). 0 = off
         "cdp_port": 9333,
     },
-    # "Eigene" network throttling preset (Chromium via CDP); 0 = unlimited
+    # "Custom" network throttling preset (Chromium via CDP); 0 = unlimited
     "throttle": {"latency_ms": 300, "down_kbs": 100, "up_kbs": 50},
     # Repeated requests: same endpoint + same body/query as the previous request
     "repeat": {
@@ -104,6 +104,8 @@ class Config:
         self.data_dir = data_dir
         self.path = data_dir / "config.json"
         self.values: dict[str, Any] = copy.deepcopy(DEFAULTS)
+        # top-level values set for this run only (command line), with the value to save instead
+        self._temporary: dict[str, tuple[Any, Any]] = {}
         self.load()
 
     def load(self) -> None:
@@ -115,10 +117,20 @@ class Config:
                 # Broken config: keep defaults, don't crash the app
                 self.values = copy.deepcopy(DEFAULTS)
 
+    def set_temporary(self, key: str, value: Any) -> None:
+        """Use `value` for this run without writing it to config.json (e.g. --api-port: the
+        desktop app reads api_port from that file). Changing it in the settings makes it permanent."""
+        self._temporary[key] = (value, self.values[key])
+        self.values[key] = value
+
     def save(self) -> None:
+        data = dict(self.values)
+        for key, (temp, stored) in self._temporary.items():
+            if data[key] == temp:
+                data[key] = stored
         self.data_dir.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.values, indent=2), encoding="utf-8")
+        tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
         tmp.replace(self.path)
 
     def update(self, new_values: dict) -> dict:
