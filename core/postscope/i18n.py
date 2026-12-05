@@ -125,6 +125,9 @@ DE: dict[str, str] = {
     "Network preset {name} not applied: packet mode needs root, choose it in the top bar.":
         "Netz-Vorlage {name} nicht gesetzt: Der Paket-Modus braucht Root, bitte in der Leiste wählen.",
     "passed through while loading (packet simulation)": "beim Laden durchgereicht (Paket-Simulation)",
+    "browser retry of {ref}, {ms:.0f} ms after the cut": "Browser-Wiederholung von {ref}, {ms:.0f} ms nach dem Trennen",
+    "a cut request": "einem getrennten Request",
+    ": cut as well, the error reaches the app": ": ebenfalls getrennt, der Fehler erreicht die App",
     "{n} tests": "{n} Tests",
     # ---------- browser ----------
     "Snap browser detected: the test profile is stored in {path} (snaps can't read hidden folders).":

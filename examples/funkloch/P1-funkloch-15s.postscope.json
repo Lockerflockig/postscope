@@ -1,7 +1,7 @@
 {
   "postscope_scenario": 1,
   "name": "P1 funkloch-15s",
-  "note": "P1: dead zone of 15 s, starting right after create/sale went out. The server has the request, the response doesn't get through. After 15 s the network is back.\n\nImport: ⇅ Scenario → Import, tick Rules (\"Replace all current rules\") and, on Linux, the packet simulation profile. Adjust the pattern */create/sale* in the Rules dialog if the endpoint differs. Watch for: a second POST to create/sale (repeat highlight) and what the app shows.",
+  "note": "P1: dead zone of 15 s, starting right after create/sale went out. The server has the request, the response doesn't get through. After 15 s the network is back. The outage lasts 5 s longer than the hang (20 s): Chromium may silently resend a POST (sometimes several times) right after its connection is cut, and those retries must also run into the dead zone, otherwise one goes through and the app sees success. The rule also cuts such retries itself (\"Browser retry\" in the Rules dialog).\n\nImport: ⇅ Scenario → Import, tick Rules (\"Replace all current rules\") and, on Linux, the packet simulation profile. Adjust the pattern */create/sale* in the Rules dialog if the endpoint differs. Watch for: a second POST to create/sale (repeat highlight) and what the app shows.",
   "created": "2026-12-01T00:00:00",
   "app_version": "0.1.0",
   "rules": [
@@ -18,7 +18,7 @@
         "percent": 100,
         "mode": "hang",
         "hang_s": 15,
-        "outage_s": 15
+        "outage_s": 20
       },
       "max_hits": 1
     }

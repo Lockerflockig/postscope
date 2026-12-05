@@ -181,6 +181,12 @@ export const de: Record<string, string> = {
     "Für „Netz: …“ und die Automation. Nur 127.0.0.1, 0 = aus. Wirkt ab dem nächsten Browser-Start.",
   "Custom throttling: latency (ms)": "Eigene Drosselung: Latenz (ms)",
   "Network simulation": "Netz-Simulation",
+  "Browser retry": "Browser-Wiederholung",
+  "cut as well: the error reaches the app": "ebenfalls trennen: der Fehler erreicht die App",
+  "let it through (like a reset in a real network)": "durchlassen (wie bei einem Reset im echten Netz)",
+  "After a cut connection Chromium often sends the request again silently (also a POST, sometimes several times), and the app then sees success. Retries are marked on the request either way.":
+    "Nach einer getrennten Verbindung schickt Chromium den Request oft still erneut (auch einen POST, manchmal mehrmals), und die App sieht dann Erfolg. Wiederholungen werden in jedem Fall am Request vermerkt.",
+  "The browser sees a connection error.": "Der Browser sieht einen Verbindungsfehler.",
   "Network presets as packet simulation (Linux)": "Netz-Vorlagen als Paket-Simulation (Linux)",
   "\"Network: …\" in the top bar then runs via tc netem instead of DevTools: works with every browser and acts on real packets (loss, TCP slow start). Asks for the root password once. Custom: one rate for both directions (download value).":
     "„Netz: …“ in der Leiste läuft dann über tc netem statt DevTools: funktioniert mit jedem Browser und wirkt auf echte Pakete (Verlust, TCP-Slow-Start). Fragt einmal nach dem Root-Passwort. Eigene: eine Rate für beide Richtungen (Download-Wert).",

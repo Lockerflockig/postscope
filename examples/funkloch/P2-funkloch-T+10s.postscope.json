@@ -1,7 +1,7 @@
 {
   "postscope_scenario": 1,
   "name": "P2 funkloch-T+10s",
-  "note": "P2: like P1, dead zone T + 10 s = 40 s (T = app timeout from scenario 2, assumed 30 s). The app gives up while the connection is still hanging. If T is different: Rules dialog → change \"held back\" and \"outage\" to T + 10.\n\nImport: ⇅ Scenario → Import, tick Rules (\"Replace all current rules\") and, on Linux, the packet simulation profile. Adjust the pattern */create/sale* in the Rules dialog if the endpoint differs. Watch for: a second POST to create/sale (repeat highlight) and what the app shows.",
+  "note": "P2: like P1, dead zone T + 10 s = 40 s (T = app timeout from scenario 2, assumed 30 s). The app gives up while the connection is still hanging. If T is different: Rules dialog → change \"held back\" to T + 10 and \"outage\" to T + 15. The outage lasts 5 s longer than the hang (45 s): Chromium may silently resend a POST (sometimes several times) right after its connection is cut, and those retries must also run into the dead zone, otherwise one goes through and the app sees success. The rule also cuts such retries itself (\"Browser retry\" in the Rules dialog).\n\nImport: ⇅ Scenario → Import, tick Rules (\"Replace all current rules\") and, on Linux, the packet simulation profile. Adjust the pattern */create/sale* in the Rules dialog if the endpoint differs. Watch for: a second POST to create/sale (repeat highlight) and what the app shows.",
   "created": "2026-12-01T00:00:00",
   "app_version": "0.1.0",
   "rules": [
@@ -18,7 +18,7 @@
         "percent": 100,
         "mode": "hang",
         "hang_s": 40,
-        "outage_s": 40
+        "outage_s": 45
       },
       "max_hits": 1
     }

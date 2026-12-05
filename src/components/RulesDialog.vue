@@ -22,17 +22,17 @@ const ACTIONS: { value: RuleAction; label: string; hint: string }[] = [
 ];
 const DEFAULTS: Record<RuleAction, Rule["params"]> = {
   intercept: {},
-  block: {},
+  block: { retry: "allow" },
   respond: { status: 200, headers: "Content-Type: application/json", body: "{}" },
   delay: { ms: 1000, jitter_ms: 0 },
   bandwidth: { kbs: 50 },
-  fail: { percent: 50, mode: "kill", status: 503 },
-  drop_response: { percent: 100, mode: "kill", hang_s: 120, outage_s: 0 },
+  fail: { percent: 50, mode: "kill", status: 503, retry: "allow" },
+  drop_response: { percent: 100, mode: "kill", hang_s: 120, outage_s: 0, retry: "error" },
   truncate: { mode: "percent", value: 50 },
   headers: { lines: "" },
   replace: { find: "", replace: "", regex: false, target: "body" },
   redirect: { target: "", keep_host: false },
-  cut_upload: { mode: "percent", value: 50, hang_s: 15, outage_s: 15 },
+  cut_upload: { mode: "percent", value: 50, hang_s: 15, outage_s: 15, retry: "error" },
 };
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
@@ -40,12 +40,21 @@ const editing = ref<Rule | null>(null);
 const actionInfo = computed(() => ACTIONS.find((a) => a.value === editing.value?.action));
 
 function newRule() {
-  editing.value = { name: "", enabled: true, methods: [], pattern: "", phase: "request", action: "block", params: {}, max_hits: 0 };
+  editing.value = { name: "", enabled: true, methods: [], pattern: "", phase: "request", action: "block", params: { ...DEFAULTS.block }, max_hits: 0 };
 }
 
 function edit(r: Rule) {
-  editing.value = JSON.parse(JSON.stringify(r));
+  const copy: Rule = JSON.parse(JSON.stringify(r));
+  copy.params = { ...DEFAULTS[copy.action], ...copy.params }; // rules saved before a param existed
+  editing.value = copy;
 }
+
+// actions that cut the connection: Chromium may then silently resend the request, even several times
+const cutsConnection = computed(() => {
+  const e = editing.value;
+  if (!e) return false;
+  return ["block", "drop_response", "cut_upload"].includes(e.action) || (e.action === "fail" && e.params.mode !== "status");
+});
 
 function setAction(a: RuleAction) {
   if (!editing.value) return;
@@ -306,6 +315,9 @@ function summary(r: Rule): string {
           </div>
           <small>{{ t("New connections to the host fail meanwhile, open WebSockets are cut (0 = only this request).") }}</small>
         </template>
+        <template v-else-if="editing.action === 'block'">
+          <small>{{ t("The browser sees a connection error.") }}</small>
+        </template>
         <template v-else-if="editing.action === 'truncate'">
           <div class="field inline">
             <span>{{ t("Truncate") }}</span>
@@ -315,6 +327,16 @@ function summary(r: Rule): string {
             </select>
             <input v-model.number="editing.params.value" type="number" min="0" />
           </div>
+        </template>
+        <template v-if="cutsConnection">
+          <div class="field inline">
+            <span>{{ t("Browser retry") }}</span>
+            <select v-model="editing.params.retry">
+              <option value="error">{{ t("cut as well: the error reaches the app") }}</option>
+              <option value="allow">{{ t("let it through (like a reset in a real network)") }}</option>
+            </select>
+          </div>
+          <small>{{ t("After a cut connection Chromium often sends the request again silently (also a POST, sometimes several times), and the app then sees success. Retries are marked on the request either way.") }}</small>
         </template>
 
         <div class="field inline">

@@ -1,7 +1,7 @@
 {
   "postscope_scenario": 1,
   "name": "P7 schlecht-timeout-F5",
-  "note": "P7: like P5 (30 % loss, 1-3 s latency, dead zone T + 5 = 35 s after the click), and as soon as the app shows an error the tester presses F5: a cashier who reloads without paying again. The rule fires only once, so the reload and everything after it go through the bad network but not into a dead zone again. Watch for: does the reloaded app show the sale, offer it again, or create a second one?\n\nImport: ⇅ Scenario → Import, tick Rules (\"Replace all current rules\") and, on Linux, the packet simulation profile. Adjust the pattern */create/sale* in the Rules dialog if the endpoint differs. Watch for: a second POST to create/sale (repeat highlight) and what the app shows.",
+  "note": "P7: like P5 (30 % loss, 1-3 s latency, dead zone T + 5 = 35 s after the click), and as soon as the app shows an error the tester presses F5: a cashier who reloads without paying again. The rule fires only once, so the reload and everything after it go through the bad network but not into a dead zone again. Watch for: does the reloaded app show the sale, offer it again, or create a second one? The outage lasts 5 s longer than the hang (40 s): Chromium may silently resend a POST (sometimes several times) right after its connection is cut, and those retries must also run into the dead zone, otherwise one goes through and the app sees success. The rule also cuts such retries itself (\"Browser retry\" in the Rules dialog).\n\nImport: ⇅ Scenario → Import, tick Rules (\"Replace all current rules\") and, on Linux, the packet simulation profile. Adjust the pattern */create/sale* in the Rules dialog if the endpoint differs. Watch for: a second POST to create/sale (repeat highlight) and what the app shows.",
   "created": "2026-12-01T00:00:00",
   "app_version": "0.1.0",
   "rules": [
@@ -18,7 +18,7 @@
         "percent": 100,
         "mode": "hang",
         "hang_s": 35,
-        "outage_s": 35
+        "outage_s": 40
       },
       "max_hits": 1
     }

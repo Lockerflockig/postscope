@@ -6,12 +6,19 @@ the rules that fired are put into flow.metadata["postscope_rules"] for the UI.
 
 Intercept holds the flow inside the hook (see intercept.py) until the UI decides.
 
+Browser retries: after a cut connection Chromium may silently send a request (also a POST)
+again, sometimes several times, on a new connection (seen when the request went over a reused
+connection), and the app then sees success. Such a retry is marked on the flow;
+the rule's "retry" param decides whether it may go through ("allow", what a reset in a real
+network does) or is cut as well, so the error reaches the app ("error").
+
 While the packet simulation runs, large responses are streamed (passed through while they
 arrive, see responseheaders) unless a response rule matches: those need the whole body.
 """
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import random
 import re
@@ -38,7 +45,7 @@ DEFAULT_PARAMS: dict[str, dict[str, Any]] = {
     # hold request (phase request) or response (phase response) until released/edited in the UI
     "intercept": {},
     # drop the connection, the browser sees a network error
-    "block": {},
+    "block": {"retry": "allow"},
     # answer without contacting the server
     "respond": {"status": 200, "headers": "Content-Type: application/json", "body": "{}"},
     # wait before forwarding the request (phase request) or the response (phase response)
@@ -47,12 +54,14 @@ DEFAULT_PARAMS: dict[str, dict[str, Any]] = {
     # Delivered in one piece at the end (no progressive loading; for that use Chromium throttling)
     "bandwidth": {"kbs": 50},
     # fail a percentage of requests: drop the connection or answer with a status code
-    "fail": {"percent": 50, "mode": "kill", "status": 503},
+    "fail": {"percent": 50, "mode": "kill", "status": 503, "retry": "allow"},
     # the server gets and processes the request, its response never reaches the browser:
     # "kill" = connection error right away, "hang" = no answer until hang_s, then disconnect
     # outage_s > 0: at the same moment the "network" fails for that long: open WebSockets to the
     # host are cut and new connections to it fail (what makes an app show its network warning)
-    "drop_response": {"percent": 100, "mode": "kill", "hang_s": 120, "outage_s": 0},
+    # retry (also block, fail, cut_upload): "allow" = the browser's silent retry goes through,
+    # "error" = it is cut as well and the app sees the error
+    "drop_response": {"percent": 100, "mode": "kill", "hang_s": 120, "outage_s": 0, "retry": "error"},
     # cut the response body after N bytes or to N percent
     "truncate": {"mode": "percent", "value": 50},
     # rewrite headers: one per line, "Name: value" sets (replaces), "-Name" removes
@@ -63,7 +72,7 @@ DEFAULT_PARAMS: dict[str, dict[str, Any]] = {
     "redirect": {"target": "", "keep_host": False},
     # dead zone in the middle of the upload: the server gets the headers and only part of the body
     # (mode percent|bytes, value), then both sides hang for hang_s and are cut; outage_s like drop_response
-    "cut_upload": {"mode": "percent", "value": 50, "hang_s": 15, "outage_s": 15},
+    "cut_upload": {"mode": "percent", "value": 50, "hang_s": 15, "outage_s": 15, "retry": "error"},
 }
 # Phase is fixed for most actions
 FIXED_PHASE = {"block": "request", "respond": "request", "fail": "request", "drop_response": "response", "truncate": "response",
@@ -99,6 +108,8 @@ def normalize_rule(data: dict) -> dict:
                 params[k] = max(0.0, float(params.get(k) or 0))
             except (TypeError, ValueError) as e:
                 raise ValueError(tr("{name} must be a number", name=k)) from e
+    if "retry" in params and params["retry"] not in ("allow", "error"):
+        params["retry"] = DEFAULT_PARAMS[action]["retry"]
     if action == "redirect":
         target = str(params.get("target") or "").strip()
         sp = urlsplit(target)
@@ -204,6 +215,17 @@ def _parse_headers(text: str) -> list[tuple[bytes, bytes]]:
     return out
 
 
+# a retry of a cut request arrives within milliseconds; an app's own retry comes much later
+RETRY_WINDOW_S = 2.0
+
+
+def _request_key(flow: http.HTTPFlow) -> tuple[str, str, str]:
+    """Same request = method, URL the browser asked for (before a redirect rule) and body."""
+    req = flow.request
+    url = flow.metadata.get("postscope_redirected_from") or req.pretty_url
+    return req.method, url, hashlib.sha1(req.raw_content or b"").hexdigest()
+
+
 def _mark(flow: http.HTTPFlow, rule: dict, detail: str = "") -> None:
     applied = flow.metadata.setdefault("postscope_rules", [])
     applied.append(rule["name"] + (f" ({detail})" if detail else ""))
@@ -247,6 +269,8 @@ class Rules:
         self.outages: dict[str, float] = {}  # host -> end of the simulated outage (unix time)
         self.ws_flows: set[http.HTTPFlow] = set()  # open WebSockets (cut during an outage)
         self.rules: list[dict] = []
+        # requests whose connection a rule cut: key -> (time, flow id, retry policy)
+        self._cut: dict[tuple[str, str, str], tuple[float, int | None, str]] = {}
         # Capture.request, set by the core: lets a rule record a flow before it finishes hanging
         self.capture_now: Callable[[http.HTTPFlow], Awaitable[None]] | None = None
         self._tasks: set[asyncio.Task] = set()  # running broadcasts (the loop only keeps weak references)
@@ -328,7 +352,36 @@ class Rules:
                 report = tr("error: {err}", err=e)
             flow.metadata.setdefault("postscope_rules", []).append(tr("server: {report}", report=report))
         finally:
-            flow.kill()
+            self._cut_flow(flow, p.get("retry", "error"))
+
+    # ---------- browser retries ----------
+    def _cut_flow(self, flow: http.HTTPFlow, policy: str = "allow") -> None:
+        """Cut the flow and remember it, so the browser's silent retry can be recognized."""
+        now = time.time()
+        for k in [k for k, v in self._cut.items() if now - v[0] > RETRY_WINDOW_S]:
+            del self._cut[k]
+        self._cut[_request_key(flow)] = (now, flow.metadata.get("postscope_id"), policy)
+        flow.kill()
+
+    def _browser_retry(self, flow: http.HTTPFlow) -> bool:
+        """Mark a browser retry of a cut request; True = cut it as well (policy "error").
+
+        Chromium can retry several times in a row; with "error" every cut retry opens the window again."""
+        key = _request_key(flow)
+        entry = self._cut.get(key)
+        now = time.time()
+        if not entry or now - entry[0] > RETRY_WINDOW_S:
+            return False
+        cut_at, fid, policy = entry
+        ref = f"#{fid}" if fid is not None else tr("a cut request")
+        note = tr("browser retry of {ref}, {ms:.0f} ms after the cut", ref=ref, ms=(now - cut_at) * 1000)
+        if policy == "error":
+            self._cut[key] = (now, fid, policy)
+            note += tr(": cut as well, the error reaches the app")
+        else:
+            del self._cut[key]
+        flow.metadata.setdefault("postscope_rules", []).append(note)
+        return policy == "error"
 
     # ---------- simulated outage (drop_response with outage_s) ----------
     def _start_outage(self, host: str, seconds: float) -> None:
@@ -349,10 +402,13 @@ class Rules:
 
     # ---------- hooks ----------
     async def request(self, flow: http.HTTPFlow) -> None:
+        if self._browser_retry(flow):
+            flow.kill()
+            return
         left = self._outage_left(flow.request.pretty_host)
         if left:
             flow.metadata.setdefault("postscope_rules", []).append(tr("outage simulated ({s:.1f} s left)", s=left))
-            flow.kill()
+            self._cut_flow(flow)
             return
         for rule in self._matching(flow, "request"):
             if not rule["enabled"]:
@@ -377,7 +433,7 @@ class Rules:
             await asyncio.sleep(ms / 1000)
         elif a == "block":
             self._fire(flow, rule, tr("connection cut"))
-            flow.kill()
+            self._cut_flow(flow, p.get("retry", "allow"))
             return True
         elif a == "respond":
             status = int(p.get("status", 200))
@@ -414,7 +470,7 @@ class Rules:
                     self._fire(flow, rule, tr("error {status}", status=status))
                 else:
                     self._fire(flow, rule, tr("connection cut"))
-                    flow.kill()
+                    self._cut_flow(flow, p.get("retry", "allow"))
                 return True
         return False
 
@@ -477,7 +533,7 @@ class Rules:
                 self._fire(flow, rule, tr("response dropped, connection cut{extra}", extra=extra))
                 if outage:
                     self._start_outage(_origin_host(flow), outage)
-            flow.kill()
+            self._cut_flow(flow, p.get("retry", "error"))
             return True
         elif a == "headers":
             changes = apply_header_lines(flow.response.headers, p.get("lines", ""))
