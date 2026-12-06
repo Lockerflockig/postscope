@@ -183,6 +183,8 @@ DE: dict[str, str] = {
     "from the browser cache (no network)": "aus dem Browser-Cache (kein Netz)",
     "answered by the service worker": "vom Service Worker beantwortet",
     "canceled by the page": "von der Seite abgebrochen",
+    "stream cut by the outage": "Stream durch den Ausfall abgebrochen",
+    "stream stalled by a silent outage for {s:.1f} s": "Stream {s:.1f} s durch stillen Ausfall angehalten",
     "direct mode: the Host header can't be kept, the browser sets it from the URL": "Direkt-Modus: Der Host-Header lässt sich nicht behalten, der Browser setzt ihn aus der URL",
     "direct mode: the browser gets the connection error without the first part": "Direkt-Modus: Der Browser bekommt den Verbindungsfehler ohne den ersten Teil",
     # ---------- packet simulation ----------

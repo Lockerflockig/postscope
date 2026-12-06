@@ -264,8 +264,12 @@ def _parse_headers(text: str) -> list[tuple[bytes, bytes]]:
 # truncate with abort: time to get the first part out before the connection is cut
 ABORT_AFTER_S = 0.5
 
-# a retry of a cut request arrives within milliseconds; an app's own retry comes much later
+# a silent retry of a cut request arrives within milliseconds (an app's own retry may as well, so
+# the window alone doesn't tell them apart, see Rules._browser_retry)
 RETRY_WINDOW_S = 2.0
+# Chromium resends a request silently only when it failed on a reused connection (it was "proven"
+# to work) before any response header arrived, and at most twice in a row (kMaxRetryAttempts)
+MAX_BROWSER_RETRIES = 2
 
 
 def _request_key(flow: http.HTTPFlow) -> tuple[str, str, str]:
@@ -316,6 +320,28 @@ def _abort_connection(flow: http.HTTPFlow) -> None:
         pass
     if flow.killable:
         flow.kill()
+
+
+def _set_reading(flow: http.HTTPFlow, on: bool) -> bool:
+    """Pause or resume reading on both connections of a flow (browser and server side): a stream
+    in a silent outage stalls, the data waits in the TCP buffers like in a dead zone."""
+    try:
+        from mitmproxy import ctx
+
+        handler = ctx.master.addons.get("proxyserver").connections.get(flow.client_conn.id)
+    except Exception:  # noqa: BLE001 - internal API
+        return False
+    if handler is None:
+        return False
+    for io in list(handler.transports.values()):
+        transport = io.writer.transport if io.writer is not None else None
+        if transport is None or transport.is_closing():
+            continue
+        try:
+            transport.resume_reading() if on else transport.pause_reading()
+        except (RuntimeError, AttributeError):
+            pass
+    return True
 
 
 def _abort_all_connections() -> int:
@@ -374,8 +400,11 @@ class Rules:
         self.outages: dict[str, tuple[float, str]] = {}
         self.ws_flows: set[http.HTTPFlow] = set()  # open WebSockets (cut or held during an outage)
         self.rules: list[dict] = []
-        # requests whose connection a rule cut: key -> (time, flow id, retry policy)
-        self._cut: dict[tuple[str, str, str], tuple[float, int | None, str]] = {}
+        # requests whose connection a rule cut: key -> (time, flow id, retry policy, retries seen)
+        self._cut: dict[tuple[str, str, str], tuple[float, int | None, str, int]] = {}
+        self._conn_requests: dict[str, int] = {}  # client connection id -> requests seen on it
+        # responses / uploads passing through as a stream: an outage must reach them too
+        self.streams: set[http.HTTPFlow] = set()
         self._bad: dict[int, bool] = {}  # rule id -> in a bad phase (failures in phases, burst_len)
         # Capture.request, set by the core: lets a rule record a flow before it finishes hanging
         self.capture_now: Callable[[http.HTTPFlow], Awaitable[None]] | None = None
@@ -510,28 +539,67 @@ class Rules:
         now = time.time()
         for k in [k for k, v in self._cut.items() if now - v[0] > RETRY_WINDOW_S]:
             del self._cut[k]
-        self._cut[_request_key(flow)] = (now, flow.metadata.get("postscope_id"), policy)
+        # Chromium only resends silently what failed on a reused connection; a request that was
+        # the first on its connection can only come again from the app itself
+        if flow.metadata.get("postscope_conn_reused"):
+            self._cut[_request_key(flow)] = (now, flow.metadata.get("postscope_id"), policy, 0)
         flow.kill()
 
     def _browser_retry(self, flow: http.HTTPFlow) -> bool:
         """Mark a browser retry of a cut request; True = cut it as well (policy "error").
 
-        Chromium can retry several times in a row; with "error" every cut retry opens the window again."""
+        Only the browser's own silent resend is caught, then the entry is gone: the app's own retries
+        afterwards reach the server like in a real network. Chromium resends again only if the
+        retry failed on a reused connection as well, at most MAX_BROWSER_RETRIES times."""
         key = _request_key(flow)
         entry = self._cut.get(key)
         now = time.time()
         if not entry or now - entry[0] > RETRY_WINDOW_S:
             return False
-        cut_at, fid, policy = entry
+        cut_at, fid, policy, seen = entry
+        del self._cut[key]
         ref = f"#{fid}" if fid is not None else tr("a cut request")
         note = tr("browser retry of {ref}, {ms:.0f} ms after the cut", ref=ref, ms=(now - cut_at) * 1000)
         if policy == "error":
-            self._cut[key] = (now, fid, policy)
             note += tr(": cut as well, the error reaches the app")
-        else:
-            del self._cut[key]
+            if flow.metadata.get("postscope_conn_reused") and seen + 1 < MAX_BROWSER_RETRIES:
+                self._cut[key] = (now, fid, policy, seen + 1)
         flow.metadata.setdefault("postscope_rules", []).append(note)
         return policy == "error"
+
+    def client_disconnected(self, client) -> None:  # noqa: ANN001 - mitmproxy hook
+        self._conn_requests.pop(client.id, None)
+
+    def error(self, flow: http.HTTPFlow) -> None:
+        self.streams.discard(flow)
+
+    # ---------- streams in an outage ----------
+    def _outage_streams(self, key: str, mode: str) -> None:
+        """An outage also hits what is passing through right now (SSE, big downloads, streamed
+        uploads): reset/offline cut it, silent stalls it until the outage is over."""
+        for f in list(self.streams):
+            if key != ALL_HOSTS and f.request.pretty_host != key:
+                continue
+            if mode in RESET_MODES:
+                self.streams.discard(f)
+                f.metadata.setdefault("postscope_rules", []).append(tr("stream cut by the outage"))
+                _abort_connection(f)
+            elif not f.metadata.get("postscope_stalled"):
+                self._spawn(self._stall(f))
+
+    async def _stall(self, flow: http.HTTPFlow) -> None:
+        flow.metadata["postscope_stalled"] = True
+        try:
+            if not _set_reading(flow, False):
+                return
+            try:
+                waited = await self._wait_silent_outage(flow)
+            finally:
+                _set_reading(flow, True)
+            flow.metadata.setdefault("postscope_rules", []).append(
+                tr("stream stalled by a silent outage for {s:.1f} s", s=waited))
+        finally:
+            flow.metadata.pop("postscope_stalled", None)
 
     # ---------- simulated outage (drop_response / cut_upload with outage_s) ----------
     async def _browser_offline(self, p: dict) -> None:
@@ -559,6 +627,7 @@ class Rules:
                 if key == ALL_HOSTS or f.request.pretty_host == key:
                     _abort_connection(f)  # open WebSockets die with the "network"
         # silent: open WebSockets stay; their messages are held in websocket_message
+        self._outage_streams(key, mode)
 
     async def _network_switch(self, flow: http.HTTPFlow, rule: dict, p: dict) -> None:
         offline = float(p.get("offline_s", 0) or 0)
@@ -619,6 +688,7 @@ class Rules:
     # ---------- hooks ----------
     async def request(self, flow: http.HTTPFlow) -> None:
         if flow.metadata.get("postscope_streamed_request"):
+            self.streams.discard(flow)  # the upload is through
             return  # already at the server; the checks ran in requestheaders
         if self._browser_retry(flow):
             flow.kill()
@@ -699,6 +769,11 @@ class Rules:
         """Stream the upload to the server instead of buffering it. The request hook (LAN guard,
         outage, browser retry, request rules, capture) then only runs after the body is through,
         so everything those may stop stays buffered."""
+        # requests per browser connection: only a failure on a reused one is resent silently
+        cid = flow.client_conn.id if flow.client_conn else ""
+        n = self._conn_requests.get(cid, 0)
+        flow.metadata["postscope_conn_reused"] = n > 0
+        self._conn_requests[cid] = n + 1
         limit = self.stream_requests() if self.stream_requests else None
         if limit is None or flow.is_replay:
             return
@@ -724,6 +799,7 @@ class Rules:
             return
         req.stream = True
         flow.metadata["postscope_streamed_request"] = True
+        self.streams.add(flow)
 
     def responseheaders(self, flow: http.HTTPFlow) -> None:
         """Stream the response body to the browser instead of buffering it (packet simulation)."""
@@ -745,8 +821,10 @@ class Rules:
         # known size above the limit, or unknown size (chunked, server-sent events)
         resp.stream = True
         flow.metadata["postscope_streamed"] = True
+        self.streams.add(flow)
 
     async def response(self, flow: http.HTTPFlow) -> None:
+        self.streams.discard(flow)
         if flow.response is None or flow.metadata.get("postscope_streamed"):
             return  # a streamed body has already reached the browser
         if self._outage(flow)[1] == "silent":
