@@ -4,7 +4,13 @@ The browser talks to the servers itself (real QUIC/HTTP3, DNS, connection poolin
 timeouts); the packet simulation shapes its processes (cgroup). One DevTools connection to the
 browser target, flattened sessions for every page, service/shared worker and (auto-attached)
 iframe and dedicated worker; their Network events become the same flow entries the proxy writes.
-Rules don't apply here (no proxy in between).
+
+Rules: while rules (or a simulated outage) are active, every session also pauses requests through
+the Fetch domain (request stage, and the response stage when response rules need it). A paused
+request runs through the rule engine as a DirectFlow and is then continued (maybe changed),
+fulfilled or failed. Not possible this way: holding or cutting WebSocket messages and open
+connections, headers Chrome adds after the pause (Accept-Language, cookies, …), and the partial
+body of an aborted download (the browser gets the error at once).
 """
 from __future__ import annotations
 
@@ -19,6 +25,7 @@ import urllib.request
 from typing import Any, Awaitable, Callable
 from urllib.parse import urlsplit
 
+from mitmproxy import http
 from websockets.asyncio.client import connect
 
 from .capture import flow_matches, normalize_path
@@ -26,6 +33,7 @@ from .config import Config
 from .fingerprint import fingerprint
 from .graphql import operation as graphql_operation
 from .i18n import tr
+from .rules import DirectFlow, Rules, _req_state
 from .store import Store
 from .ws import classify, is_ping
 
@@ -35,6 +43,10 @@ Broadcast = Callable[[dict], Awaitable[None]]
 RETRY_S = 2.0  # look for the browser again
 ATTACH_TYPES = ("page", "service_worker", "shared_worker")  # iframes/workers come via auto-attach
 BUFFER = {"maxTotalBufferSize": 200 * 1024 * 1024, "maxResourceBufferSize": 50 * 1024 * 1024}
+# headers Chrome sets itself / that no longer fit a changed body
+_DROP_REQ = {"content-length", "host"}
+_DROP_RESP = {"content-length", "content-encoding", "transfer-encoding"}
+NOTES_MAX = 2000
 _HTTP_VERSIONS = {"h2": "HTTP/2.0", "h3": "HTTP/3", "http/1.1": "HTTP/1.1", "http/1.0": "HTTP/1.0", "h3-29": "HTTP/3"}
 
 
@@ -45,6 +57,17 @@ def _headers(h: dict | None) -> list[list[str]]:
         for part in str(v).split("\n"):
             out.append([k, part])
     return out
+
+
+def _entries(h: dict | list | None) -> list[tuple[bytes, bytes]]:
+    """CDP headers (object, or Fetch's [{name, value}] list) as mitmproxy header fields."""
+    items = [(e.get("name", ""), e.get("value", "")) for e in h] if isinstance(h, list) else list((h or {}).items())
+    return [(str(k).encode("latin-1", "replace"), part.encode("latin-1", "replace"))
+            for k, v in items if str(k).strip() and not str(k).startswith(":") for part in str(v).split("\n")]
+
+
+def _cdp_headers(headers: http.Headers, drop: set[str]) -> list[dict]:
+    return [{"name": k, "value": v} for k, v in headers.items(multi=True) if k.lower() not in drop]
 
 
 def _get(headers: list[list[str]], name: str) -> str:
@@ -118,6 +141,10 @@ class DirectCapture:
         self._sockets: dict[tuple[str, str], dict] = {}  # WebSockets
         self._wall_offset = 0.0  # wall clock - CDP monotonic timestamp
         self.start_url: str | None = None  # opened in the first tab once the recording is attached
+        self.rules: Rules | None = None  # set by the core: rules act through the Fetch domain
+        self._sessions: set[str] = set()  # attached sessions (for re-arming Fetch)
+        self._fetch_state: tuple[bool, bool] = (False, False)
+        self._notes: dict[tuple[str, str], tuple[list[str], dict | None]] = {}  # rule notes per request
 
     # ---------- lifecycle ----------
     def start(self) -> None:
@@ -173,8 +200,11 @@ class DirectCapture:
             self._pending.clear()
             self._extra.clear()
             self._sockets.clear()
+            self._sessions.clear()
+            self._notes.clear()
             reader = asyncio.create_task(self._read(ws))
             try:
+                self._fetch_state = self.rules.needs_interception() if self.rules else (False, False)
                 await self._send("Target.setDiscoverTargets", {"discover": True})
                 for info in (await self._send("Target.getTargets")).get("targetInfos", []):
                     await self._attach(info)
@@ -246,8 +276,10 @@ class DirectCapture:
         if info.get("targetId") in self._targets:
             return
         self._targets.add(info.get("targetId"))
+        self._sessions.add(sid)
         with contextlib.suppress(Exception):
             await self._send("Network.enable", BUFFER, sid)
+        await self._arm(sid, self._fetch_state)
         if info.get("type") == "page" and self.start_url:
             url, self.start_url = self.start_url, None
             with contextlib.suppress(Exception):
@@ -260,6 +292,123 @@ class DirectCapture:
 
     async def _on_Target_detachedFromTarget(self, p: dict, _s: str) -> None:
         self._targets.discard(p.get("targetId"))
+        self._sessions.discard(p.get("sessionId", ""))
+
+    # ---------- rules (Fetch domain) ----------
+    def rules_changed(self) -> None:
+        """Rules or outages changed: pause requests only while something needs it."""
+        if self._ws is None or self.rules is None:
+            return
+        state = self.rules.needs_interception()
+        if state == self._fetch_state:
+            return
+        self._fetch_state = state
+        for sid in list(self._sessions):
+            self._spawn(self._arm(sid, state))
+
+    async def _arm(self, sid: str, state: tuple[bool, bool]) -> None:
+        req, resp = state
+        patterns = ([{"urlPattern": "*", "requestStage": "Request"}] if req else []) + \
+                   ([{"urlPattern": "*", "requestStage": "Response"}] if resp else [])
+        with contextlib.suppress(Exception):  # targets without Fetch (some workers)
+            if patterns:
+                await self._send("Fetch.enable", {"patterns": patterns}, sid)
+            else:
+                await self._send("Fetch.disable", {}, sid)
+
+    async def _on_Fetch_requestPaused(self, p: dict, sid: str) -> None:
+        rid = p["requestId"]
+        try:
+            await self._paused(p, sid)
+        except Exception:  # noqa: BLE001 - never leave a request hanging
+            log.exception("direct rule failed")
+            with contextlib.suppress(Exception):
+                await self._send("Fetch.continueRequest", {"requestId": rid}, sid)
+
+    async def _paused(self, p: dict, sid: str) -> None:
+        rid = p["requestId"]
+        req = p["request"]
+        url = req.get("url", "").split("#", 1)[0]
+        parts = split_url(url)
+        if self.rules is None or not parts or p.get("responseErrorReason"):
+            await self._send("Fetch.continueRequest", {"requestId": rid}, sid)
+            return
+        body = await self._post_data(req, p.get("networkId") or "", sid)
+        try:
+            request = http.Request.make(req.get("method", "GET"), url, body, http.Headers(_entries(req.get("headers"))))
+        except ValueError:
+            await self._send("Fetch.continueRequest", {"requestId": rid}, sid)
+            return
+        response_stage = p.get("responseStatusCode") is not None
+        if not response_stage:
+            flow = DirectFlow(request)
+            before = _req_state(request)
+            what = await self.rules.direct_request(flow)
+            self._note(sid, p, flow)
+            if what in ("fail", "offline"):
+                await self._send("Fetch.failRequest", {"requestId": rid, "errorReason":
+                                 "InternetDisconnected" if what == "offline" else "ConnectionReset"}, sid)
+            elif what == "fulfill":
+                await self._fulfill(rid, sid, flow.response)
+            elif _req_state(flow.request) != before:
+                r = flow.request
+                params: dict[str, Any] = {"requestId": rid, "headers": _cdp_headers(r.headers, _DROP_REQ)}
+                if r.method != before[0]:
+                    params["method"] = r.method
+                if r.pretty_url != before[1]:
+                    params["url"] = r.pretty_url
+                if r.raw_content != before[3]:
+                    params["postData"] = base64.b64encode(r.raw_content or b"").decode()
+                await self._send("Fetch.continueRequest", params, sid)
+            else:
+                await self._send("Fetch.continueRequest", {"requestId": rid}, sid)
+            return
+        status = int(p["responseStatusCode"])
+        headers = http.Headers(_entries(p.get("responseHeaders")))
+        response = http.Response.make(status, b"", headers)
+        response.reason = p.get("responseStatusText") or response.reason
+        flow = DirectFlow(request, response)
+        if self.rules.direct_response_rules(flow) and status not in (101, 204, 304) and not 300 <= status < 400:
+            r = await self._send("Fetch.getResponseBody", {"requestId": rid}, sid, timeout=60)
+            raw = base64.b64decode(r["body"]) if r.get("base64Encoded") else str(r.get("body", "")).encode("utf-8", "surrogateescape")
+            response.headers.pop("content-encoding", None)  # DevTools hands out the decoded body
+            response.raw_content = raw
+        what = await self.rules.direct_response(flow)
+        self._note(sid, p, flow)
+        if what == "fail":
+            await self._send("Fetch.failRequest", {"requestId": rid, "errorReason": "ConnectionReset"}, sid)
+        elif what == "fulfill":
+            await self._fulfill(rid, sid, flow.response)
+        else:
+            await self._send("Fetch.continueRequest", {"requestId": rid}, sid)
+
+    async def _fulfill(self, rid: str, sid: str, resp: http.Response) -> None:
+        """Answer the paused request (Chrome sets the length itself)."""
+        drop = _DROP_RESP
+        params: dict[str, Any] = {"requestId": rid, "responseCode": resp.status_code,
+                                  "responseHeaders": _cdp_headers(resp.headers, drop),
+                                  "body": base64.b64encode(resp.raw_content or b"").decode()}
+        if resp.reason:
+            params["responsePhrase"] = resp.reason
+        await self._send("Fetch.fulfillRequest", params, sid)
+
+    def _note(self, sid: str, p: dict, flow: DirectFlow) -> None:
+        """Keep what the rules did for the recorded entry of this request (Network requestId)."""
+        applied = flow.metadata.get("postscope_rules")
+        original = flow.metadata.get("postscope_original")
+        if not applied and not original:
+            return
+        key = (sid, p.get("networkId") or p["requestId"])
+        notes, orig = self._notes.get(key, ([], None))
+        self._notes[key] = (notes + list(applied or []), {**(orig or {}), **(original or {})} or None)
+        if len(self._notes) > NOTES_MAX:  # requests the capture filter left out
+            for k in list(self._notes)[:NOTES_MAX // 2]:
+                del self._notes[k]
+
+    def _flow_meta(self, st: dict) -> None:
+        notes, original = self._notes.pop(st["key"], ([], None))
+        if st["notes"] or notes or original:
+            self.store.set_flow_meta(st["fid"], notes + st["notes"], original)
 
     # ---------- HTTP ----------
     def _wall(self, ts: float) -> float:
@@ -304,7 +453,7 @@ class DirectCapture:
             "headers": headers, "ctype": ctype, "body": body, "size": size, "truncated": truncated,
             "fp": fingerprint(body, ctype, query, self.config["repeat"]), "client": None,
         })
-        self._pending[key] = {"fid": summary["id"], "t0": p["timestamp"], "response": None, "notes": []}
+        self._pending[key] = {"fid": summary["id"], "t0": p["timestamp"], "response": None, "notes": [], "key": key}
         await self.broadcast({"type": "flow", "flow": summary})
 
     async def _post_data(self, req: dict, request_id: str, sid: str) -> bytes:
@@ -372,8 +521,7 @@ class DirectCapture:
         proto = _HTTP_VERSIONS.get(str(response.get("protocol", "")).lower(), str(response.get("protocol", "")).upper())
         self.store.update_request_extra(fid, http_version=proto)
         self.store.set_timings(fid, cdp_timings(response, st["t0"], finished))
-        if st["notes"]:
-            self.store.set_flow_meta(fid, st["notes"], None)
+        self._flow_meta(st)
         summary = self.store.update_response(fid, {
             "status": int(response.get("status") or 0), "reason": response.get("statusText") or "",
             "headers": headers, "ctype": _get(headers, "content-type") or response.get("mimeType", ""),
@@ -392,8 +540,7 @@ class DirectCapture:
             err += " (" + tr("canceled by the page") + ")"
         if st["response"]:
             self.store.set_timings(st["fid"], cdp_timings(st["response"], st["t0"], p.get("timestamp")))
-        if st["notes"]:
-            self.store.set_flow_meta(st["fid"], st["notes"], None)
+        self._flow_meta(st)
         summary = self.store.update_error(st["fid"], err)
         if summary:
             await self.broadcast({"type": "flow", "flow": summary})

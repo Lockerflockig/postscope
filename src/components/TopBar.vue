@@ -178,7 +178,7 @@ const automationLabel = computed(() =>
       </button>
       <button @click="launchBrowser">{{ t("Launch browser") }}</button>
       <span v-if="state.settings?.browser.mode === 'direct'" class="pill" :class="state.status?.direct?.connected ? 'ok' : ''"
-        :title="state.status?.direct?.connected ? t('Direct mode: the browser connects without proxy, recorded through DevTools. Rules have no effect on it.') : t('Direct mode: no browser started in direct mode is connected yet.')">{{ t("direct") }}</span>
+        :title="state.status?.direct?.connected ? t('Direct mode: the browser connects without proxy, recorded and manipulated through DevTools.') : t('Direct mode: no browser started in direct mode is connected yet.')">{{ t("direct") }}</span>
       <button :title="t('Keyboard shortcuts')" @click="state.showShortcuts = true">⌨</button>
       <select v-if="state.settings?.browser.kind === 'chromium' || packetMode" class="throttle" :class="{ on: state.throttle.preset !== 'off', err: !!state.throttle.error || !!state.throttle.notice }"
         :value="state.throttle.preset" :title="throttleTitle" @change="setThrottle(($event.target as HTMLSelectElement).value)">

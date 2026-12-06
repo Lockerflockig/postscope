@@ -50,6 +50,8 @@ class Core:
         self.netsim.own_ports = lambda: [int(self.config["proxy_port"]), int(self.config["api_port"]),
                                          int(self.config["browser"].get("cdp_port") or 0)]
         self.direct_capture = DirectCapture(self.config, self.store, self.hub.broadcast)
+        self.direct_capture.rules = self.rules
+        self.rules.on_change = self.direct_capture.rules_changed
         self.rules.stream_limit = self.stream_limit
         self.rules.stream_requests = self.stream_request_limit
         self.rules.on_offline = self.throttle.offline_for

@@ -14,6 +14,11 @@ network does) or is cut as well, so the error reaches the app ("error").
 
 Bodies are streamed (passed through while they arrive, see requestheaders/responseheaders)
 unless a rule of that phase matches: rules need the whole body.
+
+Direct mode (no proxy, see direct.py): requests paused through DevTools (Fetch domain) are wrapped
+in a DirectFlow and go through the same rule code (direct_request / direct_response); the
+result is turned into continue / fail / fulfill. What needs a connection the proxy owns (open
+WebSockets, keep-alive connections, half a response body) is approximated there.
 """
 from __future__ import annotations
 
@@ -330,6 +335,31 @@ def _abort_all_connections() -> int:
     return n
 
 
+class DirectFlow:
+    """Stand-in for an HTTPFlow in direct mode: a request (and response) paused by DevTools.
+    kill() only marks it; the caller fails the paused request."""
+    direct = True
+    killable = True
+    is_replay = False
+
+    def __init__(self, request: http.Request, response: http.Response | None = None):
+        self.request = request
+        self.response = response
+        self.metadata: dict = {}
+        self.killed = False
+
+    def kill(self) -> None:
+        self.killed = True
+
+
+def _req_state(r: http.Request) -> tuple:
+    return r.method, r.pretty_url, tuple(r.headers.items(multi=True)), r.raw_content
+
+
+def _resp_state(r: http.Response | None) -> tuple | None:
+    return None if r is None else (r.status_code, r.reason, tuple(r.headers.items(multi=True)), r.raw_content)
+
+
 _DECISION_TEXT = {"resume": "released", "edited": "edited", "drop": "dropped", "timeout": "timeout, unchanged"}
 
 
@@ -355,10 +385,31 @@ class Rules:
         self.stream_requests: Callable[[], int | None] | None = None  # upload size limit like stream_limit
         self.on_offline: Callable[[float], Awaitable[None]] | None = None  # flight mode of the test browser
         self.on_latency: Callable[[float], Awaitable[None]] | None = None  # network switch: new latency (ms)
+        self.on_change: Callable[[], None] | None = None  # rules or outages changed (direct mode re-arms DevTools)
         self.reload()
 
     def reload(self) -> None:
         self.rules = self.store.list_rules()
+        self._changed()
+
+    def _changed(self) -> None:
+        if self.on_change:
+            try:
+                self.on_change()
+            except Exception:  # noqa: BLE001 - direct mode problems must not break the proxy
+                log.exception("rules change hook failed")
+
+    def needs_interception(self) -> tuple[bool, bool]:
+        """Direct mode: (pause requests, pause responses). Only while rules or an outage need it,
+        every paused request costs a DevTools round trip."""
+        now = time.time()
+        outage = {m for until, m in self.outages.values() if until > now}
+        on = [r for r in self.rules if r["enabled"]]
+        req = bool(on) or bool(outage)
+        resp = "silent" in outage or any(
+            r["phase"] == "response" or (r["params"].get("outage_s") and r["params"].get("outage_mode") == "silent")
+            for r in on)
+        return req, resp
 
     def _matching(self, flow: http.HTTPFlow, phase: str) -> list[dict]:
         req = flow.request
@@ -439,7 +490,7 @@ class Rules:
                 upstream=str(self.config["upstream_proxy"] or ""), upstream_auth=str(self.config["upstream_auth"] or ""),
                 insecure=bool(self.config["upstream_insecure"])))
             # show the request in the list right away, not only after the hang
-            if self.capture_now:
+            if self.capture_now and not getattr(flow, "direct", False):
                 try:
                     await self.capture_now(flow)
                 except Exception:  # noqa: BLE001 - capture problems must not change the simulation
@@ -502,6 +553,7 @@ class Rules:
         until = time.time() + seconds
         if until > self.outages.get(key, (0.0, mode))[0]:
             self.outages[key] = (until, mode)
+            self._changed()
         if mode in RESET_MODES:
             for f in list(self.ws_flows):
                 if key == ALL_HOSTS or f.request.pretty_host == key:
@@ -760,8 +812,11 @@ class Rules:
                 resp.headers["content-length"] = str(len(raw))  # the full length stays announced
                 resp.raw_content = raw[:n]  # (the raw setter leaves the headers alone)
                 self._fire(flow, rule, tr("{n} of {total} B sent, then the connection was cut", n=n, total=len(raw)))
-                # cut once the part is out; the browser still waits for the rest
-                asyncio.get_running_loop().call_later(ABORT_AFTER_S, _abort_connection, flow)
+                if getattr(flow, "direct", False):
+                    flow.metadata["postscope_abort"] = True  # see direct_response
+                else:
+                    # cut once the part is out; the browser still waits for the rest
+                    asyncio.get_running_loop().call_later(ABORT_AFTER_S, _abort_connection, flow)
         elif a == "truncate":
             content = flow.response.get_content(strict=False) or b""
             value = float(p.get("value", 0))
@@ -774,3 +829,54 @@ class Rules:
                 self._fire(flow, rule, tr("{n} of {total} B", n=n, total=len(content)))
         return False
 
+    # ---------- direct mode (requests paused through DevTools) ----------
+    async def direct_request(self, flow: DirectFlow) -> str:
+        """Request stage. Returns "continue" (flow.request may be changed), "fulfill" (flow.response
+        set), "fail" or "offline" (fail the request: connection error / no network)."""
+        if is_own_api(flow.request, self.config["api_port"]):
+            return "continue"
+        left, mode = self._outage(flow)
+        if left and mode in RESET_MODES:
+            flow.metadata.setdefault("postscope_rules", []).append(tr("outage simulated ({s:.1f} s left)", s=left))
+            return "offline" if mode == "offline" else "fail"
+        if left:
+            waited = await self._wait_silent_outage(flow)
+            flow.metadata.setdefault("postscope_rules", []).append(tr("request held by a silent outage for {s:.1f} s", s=waited))
+        for rule in self._matching(flow, "request"):
+            if not rule["enabled"]:
+                continue
+            if rule["action"] == "redirect" and rule["params"].get("keep_host"):
+                flow.metadata.setdefault("postscope_rules", []).append(
+                    tr("direct mode: the Host header can't be kept, the browser sets it from the URL"))
+            stop = await self._request_rule(flow, rule)
+            if flow.killed:
+                return "fail"
+            if stop:
+                return "fulfill" if flow.response is not None else "fail"
+        return "continue"
+
+    async def direct_response(self, flow: DirectFlow) -> str:
+        """Response stage. Returns "continue" (unchanged), "fulfill" (flow.response changed) or "fail"."""
+        if is_own_api(flow.request, self.config["api_port"]):
+            return "continue"
+        if self._outage(flow)[1] == "silent":
+            waited = await self._wait_silent_outage(flow)
+            flow.metadata.setdefault("postscope_rules", []).append(tr("response held by a silent outage for {s:.1f} s", s=waited))
+        before = _resp_state(flow.response)
+        for rule in self._matching(flow, "response"):
+            if not rule["enabled"]:
+                continue
+            stop = await self._response_rule(flow, rule)
+            if flow.killed:
+                return "fail"
+            if stop:
+                break
+        if flow.metadata.get("postscope_abort"):
+            # DevTools can't hand out half a body and then cut: the browser gets the error right away
+            flow.metadata["postscope_rules"].append(tr("direct mode: the browser gets the connection error without the first part"))
+            return "fail"
+        return "fulfill" if _resp_state(flow.response) != before else "continue"
+
+    def direct_response_rules(self, flow: DirectFlow) -> bool:
+        """Does a response rule match (then the body is fetched before the rules run)?"""
+        return any(r["enabled"] for r in self._matching(flow, "response"))

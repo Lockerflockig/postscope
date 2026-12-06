@@ -169,7 +169,7 @@ function summary(r: Rule): string {
     <div class="modal wide">
       <h2>{{ t("Rules") }}</h2>
       <p v-if="state.settings?.browser.mode === 'direct'" class="st-err small-info">
-        {{ t("Direct mode: the test browser bypasses the proxy, so rules don't apply to it (only to Firefox, LAN devices and resends). Switch to \"through the proxy\" in the settings for rules.") }}
+        {{ t("Direct mode: rules act on the test browser through DevTools. Not possible there: WebSocket messages (held or cut), cutting open connections (network switch and outages only hit new requests), headers Chrome adds itself (cookies, Accept-Language), keeping the Host header, and the first part of an aborted download.") }}
       </p>
       <p class="dim small-info">
         {{ t("Rules apply to all traffic of the test browser, independent of the capture filter, and are applied from top to bottom. Captured requests show ⚑ in the list when a rule applied. WebSocket messages are not affected yet.") }}

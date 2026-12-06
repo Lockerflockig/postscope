@@ -141,11 +141,11 @@ async function save() {
             <span>{{ t("Connection") }}</span>
             <select v-model="s.browser.mode">
               <option value="proxy">{{ t("through the proxy (rules, every browser)") }}</option>
-              <option value="direct">{{ t("direct, without proxy (realistic, observe only)") }}</option>
+              <option value="direct">{{ t("direct, without proxy (realistic)") }}</option>
             </select>
           </div>
           <small class="dim">{{ s.browser.mode === "direct"
-            ? t("The browser connects to the servers itself: QUIC/HTTP3, DNS, connection pooling, retries and timeouts behave like for real users, and no certificate is needed. Recorded through DevTools; the packet simulation (Linux) acts on the browser's own packets. Rules and holding have no effect on it (resending still works, it goes through the proxy). Applies from the next browser start.")
+            ? t("The browser connects to the servers itself: QUIC/HTTP3, DNS, connection pooling, retries and timeouts behave like for real users, and no certificate is needed. Recorded through DevTools; the packet simulation (Linux) acts on the browser's own packets. Rules act through DevTools, with a few limits (see the rules dialog); resending goes through the proxy. Applies from the next browser start.")
             : t("All traffic goes through PostScope: rules, holding and resending work, also with Firefox and devices in the LAN. The leg browser → PostScope stays perfect, the browser always speaks HTTP/1.1 or HTTP/2 over TCP to the proxy.") }}</small>
           <div class="field inline">
             <span>{{ t("DevTools port (throttling, automation)") }}</span>

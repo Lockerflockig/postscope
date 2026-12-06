@@ -449,18 +449,18 @@ export const de: Record<string, string> = {
   "Cut upload": "Upload abbrechen",
   "For \"Network: …\" and automation (and the recording in direct mode). 127.0.0.1 only, 0 = off. Applies from the next browser start.":
     "Für „Netz: …“, die Automation und die Aufzeichnung im Direkt-Modus. Nur 127.0.0.1, 0 = aus. Wirkt ab dem nächsten Browser-Start.",
-  "Direct mode: the test browser bypasses the proxy, so rules don't apply to it (only to Firefox, LAN devices and resends). Switch to \"through the proxy\" in the settings for rules.":
-    "Direkt-Modus: Der Testbrowser umgeht den Proxy, Regeln wirken daher nicht auf ihn (nur auf Firefox, LAN-Geräte und erneut gesendete Anfragen). Für Regeln in den Einstellungen „über den Proxy“ wählen.",
+  "Direct mode: rules act on the test browser through DevTools. Not possible there: WebSocket messages (held or cut), cutting open connections (network switch and outages only hit new requests), headers Chrome adds itself (cookies, Accept-Language), keeping the Host header, and the first part of an aborted download.":
+    "Direkt-Modus: Regeln wirken über DevTools auf den Testbrowser. Dort nicht möglich: WebSocket-Nachrichten (anhalten oder abschneiden), offene Verbindungen kappen (Netzwechsel und Ausfälle treffen nur neue Anfragen), Header, die Chrome selbst setzt (Cookies, Accept-Language), den Host-Header behalten und der erste Teil eines abgebrochenen Downloads.",
   "through the proxy (rules, every browser)":
     "über den Proxy (Regeln, jeder Browser)",
-  "direct, without proxy (realistic, observe only)":
-    "direkt, ohne Proxy (realistisch, nur beobachten)",
-  "The browser connects to the servers itself: QUIC/HTTP3, DNS, connection pooling, retries and timeouts behave like for real users, and no certificate is needed. Recorded through DevTools; the packet simulation (Linux) acts on the browser's own packets. Rules and holding have no effect on it (resending still works, it goes through the proxy). Applies from the next browser start.":
-    "Der Browser verbindet sich selbst mit den Servern: QUIC/HTTP3, DNS, Verbindungs-Pooling, Wiederholungen und Timeouts verhalten sich wie bei echten Nutzern, ein Zertifikat ist nicht nötig. Aufgezeichnet über DevTools; die Paketsimulation (Linux) wirkt auf die Pakete des Browsers selbst. Regeln und Anhalten wirken nicht (erneut senden geht weiter, über den Proxy). Wirkt ab dem nächsten Browser-Start.",
+  "direct, without proxy (realistic)":
+    "direkt, ohne Proxy (realistisch)",
+  "The browser connects to the servers itself: QUIC/HTTP3, DNS, connection pooling, retries and timeouts behave like for real users, and no certificate is needed. Recorded through DevTools; the packet simulation (Linux) acts on the browser's own packets. Rules act through DevTools, with a few limits (see the rules dialog); resending goes through the proxy. Applies from the next browser start.":
+    "Der Browser verbindet sich selbst mit den Servern: QUIC/HTTP3, DNS, Verbindungs-Pooling, Wiederholungen und Timeouts verhalten sich wie bei echten Nutzern, ein Zertifikat ist nicht nötig. Aufgezeichnet über DevTools; die Paketsimulation (Linux) wirkt auf die Pakete des Browsers selbst. Regeln wirken über DevTools, mit ein paar Grenzen (siehe Regeln-Dialog); erneut senden läuft über den Proxy. Wirkt ab dem nächsten Browser-Start.",
   "All traffic goes through PostScope: rules, holding and resending work, also with Firefox and devices in the LAN. The leg browser → PostScope stays perfect, the browser always speaks HTTP/1.1 or HTTP/2 over TCP to the proxy.":
     "Der ganze Verkehr läuft durch PostScope: Regeln, Anhalten und erneutes Senden funktionieren, auch mit Firefox und Geräten im LAN. Die Strecke Browser → PostScope bleibt perfekt, der Browser spricht zum Proxy immer HTTP/1.1 oder HTTP/2 über TCP.",
-  "Direct mode: the browser connects without proxy, recorded through DevTools. Rules have no effect on it.":
-    "Direkt-Modus: Der Browser verbindet sich ohne Proxy, aufgezeichnet über DevTools. Regeln wirken nicht auf ihn.",
+  "Direct mode: the browser connects without proxy, recorded and manipulated through DevTools.":
+    "Direkt-Modus: Der Browser verbindet sich ohne Proxy, aufgezeichnet und verändert über DevTools.",
   "Direct mode: no browser started in direct mode is connected yet.":
     "Direkt-Modus: Noch kein im Direkt-Modus gestarteter Browser verbunden.",
   "direct":
