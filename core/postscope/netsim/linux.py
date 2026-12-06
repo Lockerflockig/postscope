@@ -217,13 +217,15 @@ class LinuxNetem:
         self.hosts_ok = False  # host bands work (needs the connection marks on both directions)
         self.host_ips: list[set[str]] = [set() for _ in range(MAX_HOSTS)]
         self.hosts: list[dict] = []  # host entries of the profile the filters belong to
+        self.dns_port = 0  # DNS of the cgroup redirected to this local port (0 = not redirected)
 
     @property
     def mode(self) -> str:
         local = "lo: " + ("yes" if self.lo else "no")
         skipped = f", skipped: {', '.join(self.skipped)}" if self.skipped else ""
         hosts = ", hosts: " + ("yes" if self.hosts_ok else "no")
-        return f"out: {self.egress}, in: {self.ingress}, {local}{hosts}{skipped}"
+        dns = ", dns: yes" if self.dns_port else ""
+        return f"out: {self.egress}, in: {self.ingress}, {local}{hosts}{dns}{skipped}"
 
     # ---------- discovery ----------
     def default_interfaces(self) -> list[str]:
@@ -328,7 +330,8 @@ class LinuxNetem:
                 "default qdiscs. Remove that setup first (e.g. tc qdisc del dev <dev> root) or run the simulation "
                 "on another machine.", list="; ".join(foreign)))
         for mod in ("ifb", "sch_netem", "sch_prio", "cls_fw", "cls_matchall", "cls_flower", "act_mirred",
-                    "act_connmark", "nft_socket", "nft_ct", "xt_cgroup", "xt_mark", "xt_conntrack"):
+                    "act_connmark", "nft_socket", "nft_ct", "xt_cgroup", "xt_mark", "xt_conntrack",
+                    "nft_chain_nat", "nft_redir", "xt_REDIRECT"):
             self.run(["modprobe", "-q", mod], None, False)
         try:
             self._setup_cgroup()
@@ -598,8 +601,59 @@ class LinuxNetem:
                 total += int(q.get("packets") or 0) + int(q.get("qlen") or 0) + int(q.get("drops") or 0)
         return total
 
+    # ---------- DNS faults ----------
+    def _xt_dns(self, port: int) -> list[list[str]]:
+        return [[ipt, "-t", "nat", "{op}", "OUTPUT", "-m", "cgroup", "--path", CGROUP, "-p", proto, "--dport", "53",
+                 "-m", "comment", "--comment", IPT_COMMENT, "-j", "REDIRECT", "--to-ports", str(port)]
+                for ipt in ("iptables", "ip6tables") for proto in ("udp", "tcp")]
+
+    def set_dns(self, port: int) -> bool:
+        """Redirect the DNS queries (UDP/TCP 53) of our cgroup to the local resolver on `port`
+        (0 = stop redirecting). Returns whether the redirect is active."""
+        port = int(port)
+        if port == self.dns_port:
+            return bool(port)
+        self._unset_dns()
+        if not port or not 0 < port < 65536:
+            return False
+        if self.egress == "nft-cgroup":
+            rules = "".join(f'add rule inet {NFT_TABLE} dns socket cgroupv2 level 1 "{CGROUP}" {proto} dport 53 '
+                            f"redirect to :{port}\n" for proto in ("udp", "tcp"))
+            script = (f"add chain inet {NFT_TABLE} dns {{ type nat hook output priority -100; policy accept; }}\n"
+                      f"flush chain inet {NFT_TABLE} dns\n" + rules)
+            if self._ok(["nft", "-f", "-"], script):
+                self.dns_port = port
+                return True
+            self.run(["nft", "delete", "chain", "inet", NFT_TABLE, "dns"], None, False)
+            return False
+        if self.egress == "xt-cgroup":
+            cmds = self._xt_dns(port)
+            ok = all(self._ok([a if a != "{op}" else "-A" for a in c]) for c in cmds)
+            self.dns_port = port
+            if not ok:
+                self._unset_dns()
+            return ok
+        return False
+
+    def _unset_dns(self) -> None:
+        if not self.dns_port:
+            return
+        if self.egress == "nft-cgroup":
+            self.run(["nft", "delete", "chain", "inet", NFT_TABLE, "dns"], None, False)
+        elif self.egress == "xt-cgroup":
+            for c in self._xt_dns(self.dns_port):
+                self.run([a if a != "{op}" else "-D" for a in c], None, False)
+        self.dns_port = 0
+
     def _remove_iptables(self) -> None:
+        import shlex
+
         for ipt in ("iptables", "ip6tables"):
+            # DNS redirects (also from a run that crashed: the port isn't known then)
+            listing = self.run([ipt, "-t", "nat", "-S", "OUTPUT"], None, False)
+            for line in (listing.stdout or "").splitlines() if listing.returncode == 0 else []:
+                if line.startswith("-A OUTPUT") and IPT_COMMENT in line and "REDIRECT" in line:
+                    self.run([ipt, "-t", "nat", "-D", *shlex.split(line)[1:]], None, False)
             self.run([ipt, "-t", "mangle", "-D", "OUTPUT", *XT_MATCH, "-j", "MARK", "--set-xmark", f"{MARK}/0xffffffff"], None, False)
             # rule of versions before the direction match
             self.run([ipt, "-t", "mangle", "-D", "OUTPUT", "-m", "cgroup", "--path", CGROUP, "-m", "comment",
@@ -623,6 +677,9 @@ class LinuxNetem:
                 run(["tc", "qdisc", "del", "dev", dev, "ingress"])
         if self._ok(["ip", "link", "show", IFB]):
             run(["ip", "link", "del", IFB])
+        if self.egress == "xt-cgroup":
+            self._unset_dns()
+        self.dns_port = 0  # (nft: the chain goes with the table)
         if self.egress in ("", "nft-cgroup"):
             run(["nft", "delete", "table", "inet", NFT_TABLE])
         if self.egress in ("", "xt-cgroup"):

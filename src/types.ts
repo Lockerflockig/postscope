@@ -293,6 +293,24 @@ export interface NetSimProfile {
   wake_idle_s: number; // radio wake-up: after this many idle seconds …
   wake_ms: number; // … the first packets wait this long (0 = off)
   hosts: NetSimHost[]; // single hosts with their own values (Linux, nft-cgroup)
+  dns: NetSimDns | null; // DNS faults (null = off)
+}
+
+/** DNS faults: queries of the core / test browser go through a resolver in the root helper. */
+export interface NetSimDns {
+  delay_ms: number;
+  jitter_ms: number;
+  fail_pct: number;
+  fail_mode: "nxdomain" | "servfail" | "timeout";
+  ttl_s: number; // cap the TTL of the answers, 0 = unchanged
+  hosts: string[]; // name patterns, empty = every name
+}
+
+export interface NetSimDnsStats {
+  queries: number;
+  delayed: number;
+  failed: number;
+  upstream_errors: number;
 }
 
 /** Host entry of the packet simulation: traffic to matching hosts gets these values instead. */
@@ -323,6 +341,8 @@ export interface NetSimStatus {
   outage_left_s: number;
   current: { rate_kbit: number; rate_up_kbit: number; latency_ms: number; loss_pct: number } | null; // trace/drift now
   radio_asleep?: boolean; // radio wake-up: idle or waking up
+  dns?: { active: boolean; bypass: boolean; port?: number } | null; // DNS faults set up
+  dns_stats?: NetSimDnsStats | null;
   error: string | null;
   presets: Record<string, Partial<NetSimProfile>>;
 }

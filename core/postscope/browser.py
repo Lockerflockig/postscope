@@ -221,9 +221,11 @@ def launch(settings: dict, data_dir: Path, confdir: Path, proxy_port: int) -> di
             exe,
             f"--user-data-dir={profile}",
             *proxy_args,
-            # direct mode: DNS through the system resolver, not DNS-over-HTTPS (later DNS faults
-            # work on it; it is also what most users of an app have)
-            *(["--disable-features=DnsOverHttps"] if direct else []),
+            # direct mode: classic DNS, not DNS-over-HTTPS (the DNS faults of the packet simulation
+            # redirect port 53; it is also what most users of an app have). Chromium's own DNS
+            # client sends real packets to the resolv.conf servers even where glibc would ask
+            # systemd-resolved directly (nss-resolve), so the redirect catches them
+            *(["--disable-features=DnsOverHttps", "--enable-features=AsyncDns"] if direct else []),
             "--no-first-run",
             "--no-default-browser-check",
             *([f"--remote-debugging-port={cdp_port}"] if cdp_port else []),

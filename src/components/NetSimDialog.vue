@@ -3,14 +3,15 @@ import { computed, onBeforeUnmount, reactive, ref } from "vue";
 import { api } from "../api";
 import { t } from "../i18n";
 import { run, state } from "../state";
-import type { NetSimHost, NetSimProfile, NetSimStatus } from "../types";
+import type { NetSimDns, NetSimHost, NetSimProfile, NetSimStatus } from "../types";
 
 const EMPTY: NetSimProfile = {
   latency_ms: 0, jitter_ms: 0, loss_pct: 0, burst: false, burst_len: 3, dup_pct: 0, reorder_pct: 0, rate_kbit: 0,
   rate_up_kbit: 0, keep_order: true, slot_ms: 0, buffer_ms: 1000, vary_pct: 0, vary_every_s: 1, trace: null,
   outage_every_min_s: 0, outage_every_max_s: 0, outage_min_s: 0, outage_max_s: 0, outage_longtail: false,
-  wake_idle_s: 0, wake_ms: 0, hosts: [],
+  wake_idle_s: 0, wake_ms: 0, hosts: [], dns: null,
 };
+const DNS_EMPTY: NetSimDns = { delay_ms: 0, jitter_ms: 0, fail_pct: 0, fail_mode: "nxdomain", ttl_s: 0, hosts: [] };
 const MAX_HOSTS = 4;
 const PRESET_LABELS: Record<string, string> = {
   light: "Slightly bad",
@@ -22,6 +23,8 @@ const PRESET_LABELS: Record<string, string> = {
 const initial: Partial<NetSimProfile> = state.netsim.draft ?? state.netsim.profile ?? state.netsim.presets.mobile_weak ?? {};
 // profiles from before separate rates: upload = download
 const p = reactive<NetSimProfile>({ ...EMPTY, rate_up_kbit: initial.rate_kbit ?? 0, ...initial });
+// the form always has the DNS fields; all zero = off (the core then gets null)
+p.dns = { ...DNS_EMPTY, ...(p.dns ?? {}) };
 const busy = ref(false);
 const now = ref(Date.now());
 const timer = setInterval(() => (now.value = Date.now()), 500);
@@ -30,9 +33,11 @@ const outageText = computed(() => (state.netsim.outage_left_s > 0 ? t("Outage ac
 
 function preset(name: string) {
   const pr = state.netsim.presets[name] ?? {};
-  const hosts = p.hosts; // host entries belong to the app under test, not to the network preset
+  // host entries and DNS faults belong to the app under test, not to the network preset
+  const { hosts, dns } = p;
   Object.assign(p, EMPTY, { rate_up_kbit: pr.rate_kbit ?? 0 }, pr);
   p.hosts = hosts;
+  p.dns = dns;
 }
 
 // ---------- single hosts ----------
@@ -45,6 +50,18 @@ function addHost() {
 function removeHost(i: number) {
   p.hosts = p.hosts.filter((_, j) => j !== i);
 }
+
+// ---------- DNS faults ----------
+const dns = computed(() => p.dns ?? DNS_EMPTY);
+const dnsPatterns = computed({
+  get: () => dns.value.hosts.join("\n"),
+  set: (v: string) => {
+    if (p.dns) p.dns.hosts = v.split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
+  },
+});
+const dnsOn = computed(() => !!(dns.value.delay_ms || dns.value.jitter_ms || dns.value.fail_pct || dns.value.ttl_s));
+const dnsUnsupported = computed(() => state.netsim.running && !!state.netsim.profile?.dns && state.netsim.dns?.active === false);
+const dnsBypass = computed(() => state.netsim.running && !!state.netsim.dns?.active && !!state.netsim.dns?.bypass);
 
 const hostsUnsupported = computed(() => state.netsim.running && state.netsim.mode.includes("hosts: no") && p.hosts.length > 0);
 
@@ -134,7 +151,7 @@ const traceInfo = computed(() => {
 
 async function start() {
   busy.value = true;
-  const r = await run(() => api.put<NetSimStatus>("/api/netsim", { profile: p }));
+  const r = await run(() => api.put<NetSimStatus>("/api/netsim", { profile: { ...p, dns: dnsOn.value ? p.dns : null } }));
   if (r) state.netsim = r;
   busy.value = false;
 }
@@ -244,6 +261,28 @@ async function stop() {
           <small class="dim">{{ t("Traffic to these hosts gets their own values instead of the general ones (bandwidth 0 = unlimited); outages, buffer, bursts and the radio wake-up still apply. * and ? are wildcards (*.cdn.example.net). Works per server address: everything else on the same address is affected too. Linux with nftables only; not through an upstream proxy.") }}</small>
           <small v-if="hostsUnsupported" class="st-err small-info">{{ t("Not active on this system: needs nftables with cgroup matching (the status shows \"hosts: no\").") }}</small>
         </fieldset>
+        <fieldset v-if="p.dns">
+          <legend>{{ t("DNS") }}</legend>
+          <div class="au-cfg">
+            <label>{{ t("Delay (ms)") }} <input v-model.number="p.dns.delay_ms" type="number" min="0" step="50" /></label>
+            <label>{{ t("Jitter (ms)") }} <input v-model.number="p.dns.jitter_ms" type="number" min="0" step="50" /></label>
+            <label>{{ t("Failures (%)") }} <input v-model.number="p.dns.fail_pct" type="number" min="0" max="100" /></label>
+            <label>{{ t("Failure") }}
+              <select v-model="p.dns.fail_mode">
+                <option value="nxdomain">{{ t("name does not exist (NXDOMAIN)") }}</option>
+                <option value="servfail">{{ t("resolver error (SERVFAIL)") }}</option>
+                <option value="timeout">{{ t("no answer (timeout)") }}</option>
+              </select>
+            </label>
+            <label>{{ t("Max. TTL (s), 0 = unchanged") }} <input v-model.number="p.dns.ttl_s" type="number" min="0" /></label>
+          </div>
+          <label>{{ t("Only these names (one per line, * and ? as wildcards; empty = all)") }}
+            <textarea v-model="dnsPatterns" class="mono" rows="2" placeholder="api.example.com&#10;*.cdn.example.net"></textarea>
+          </label>
+          <small class="dim">{{ t("The DNS queries of PostScope (proxy mode) and of the test browser (direct mode) go through a small resolver that delays or fails them; the browser then shows real name resolution errors (ERR_NAME_NOT_RESOLVED). The browser caches answers itself: a delay only hits names it hasn't resolved recently, a lower TTL makes it ask again sooner. Linux with nftables or iptables cgroup matching.") }}</small>
+          <small v-if="dnsUnsupported" class="st-err small-info">{{ t("Not active on this system: needs nftables or iptables with cgroup matching.") }}</small>
+          <small v-if="dnsBypass" class="st-err small-info">{{ t("This system resolves names through systemd-resolved directly (nss-resolve in /etc/nsswitch.conf): PostScope's own lookups in proxy mode don't send DNS packets and bypass the faults. The test browser in direct mode uses its own DNS client and is covered.") }}</small>
+        </fieldset>
 
         <div class="au-bar">
           <span v-if="state.netsim.running" class="badge chg">
@@ -252,6 +291,10 @@ async function stop() {
           </span>
           <span v-if="outageText" class="badge warn">⚡ {{ outageText }}</span>
           <span v-if="state.netsim.running && state.netsim.radio_asleep" class="badge" :title="t('No traffic for a while: the next packets wait for the radio wake-up.')">☾ {{ t("Radio idle") }}</span>
+          <span v-if="state.netsim.running && state.netsim.dns_stats" class="badge"
+            :title="t('DNS queries through the resolver: delayed, failed (simulated), upstream errors')">
+            DNS {{ state.netsim.dns_stats.queries }} · ⏱ {{ state.netsim.dns_stats.delayed }} · ✕ {{ state.netsim.dns_stats.failed }}<template v-if="state.netsim.dns_stats.upstream_errors"> · ⚠ {{ state.netsim.dns_stats.upstream_errors }}</template>
+          </span>
           <span v-if="state.netsim.starting" class="dim">{{ t("Waiting for the password prompt …") }}</span>
           <span v-if="state.netsim.error" class="st-err small-info">{{ state.netsim.error }}</span>
         </div>

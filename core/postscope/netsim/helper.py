@@ -9,6 +9,9 @@ accepts these commands, one JSON object per line:
   {"cmd": "adopt", "pid": n}           move a process the core started (browser in direct mode)
                                        and its children into the shaped cgroup (reply {"ok", "moved"})
 apply may carry "own_ports": PostScope's listening ports, never shaped on lo.
+With "dns" in the profile it runs a small resolver (dns.py) and redirects the cgroup's DNS to it;
+apply then answers with "dns": {"active", "bypass"} and it reports {"event": "dns", "stats": {...}}
+at most once a second while queries come in.
 It schedules the outages itself and reports {"event": "outage", "active": bool, "seconds": s}.
 With a trace or drift in the profile it changes the qdiscs every step and reports the current
 values at most once a second: {"event": "values", "values": {rate_kbit, rate_up_kbit, latency_ms, loss_pct}}.
@@ -31,6 +34,7 @@ import sys
 import time
 
 from ..i18n import set_language
+from .dns import Resolver, nss_bypass
 from .linux import LinuxNetem, default_runner
 from .profile import Dynamics, Radio, has_outages, normalize, outage_duration
 
@@ -52,6 +56,13 @@ def _dry_runner(cmd, stdin=None, check=True):
     print("DRY", " ".join(cmd), ("<<" + stdin.replace("\n", " ")) if stdin else "", flush=True)
     out = '[{"dev": "eth0"}]' if cmd[:2] == ["ip", "-4"] else "[]"
     return subprocess.CompletedProcess(cmd, 0, out, "")
+
+
+def _dry_upstreams() -> list[tuple[str, int]] | None:
+    """Tests: the resolver's upstream from env POSTSCOPE_NETSIM_DNS_UPSTREAM (host:port)."""
+    v = os.environ.get("POSTSCOPE_NETSIM_DNS_UPSTREAM", "")
+    host, _, port = v.rpartition(":")
+    return [(host, int(port))] if host and port.isdigit() else None
 
 
 class _DryNetem(LinuxNetem):
@@ -77,6 +88,11 @@ class _DryNetem(LinuxNetem):
     def adopt(self, pid: int) -> int:
         print(f"DRY adopt {pid}", flush=True)
         return 1
+
+    def set_dns(self, port: int) -> bool:
+        print(f"DRY dns redirect -> {port}", flush=True)
+        self.dns_port = int(port)
+        return bool(port)
 
     def cleanup(self, quiet: bool = False) -> list[str]:
         print("DRY cleanup", flush=True)
@@ -104,6 +120,9 @@ def helper_main(port: int, token: str, pid: int, dry_run: bool = False) -> int:
     outage_end: float | None = None
     radio: Radio | None = None
     next_radio = 0.0
+    resolver: Resolver | None = None
+    last_dns: dict | None = None
+    next_dns = 0.0
     stop = False
 
     def on_signal(*_: object) -> None:
@@ -167,6 +186,14 @@ def helper_main(port: int, token: str, pid: int, dry_run: bool = False) -> int:
                     if radio and (radio.extra_ms > 0) != was:
                         send({"event": "radio", "asleep": radio.extra_ms > 0})
 
+            # ---- DNS statistics ----
+            if resolver and now >= next_dns:
+                stats = resolver.stats()
+                if stats != last_dns:
+                    last_dns = stats
+                    next_dns = now + REPORT_EVERY_S
+                    send({"event": "dns", "stats": stats})
+
             # ---- port filters (port-based classification; cheap /proc read) ----
             net.sync_ports()
 
@@ -209,14 +236,28 @@ def helper_main(port: int, token: str, pid: int, dry_run: bool = False) -> int:
                             net.setup(profile)
                         if isinstance(msg.get("own_ports"), list):
                             net.set_own_ports(msg["own_ports"])
+                        dns = {"active": False, "bypass": False}
+                        if profile.get("dns"):
+                            if resolver is None:
+                                resolver = Resolver(_dry_upstreams() if dry_run else None)
+                                resolver.start()
+                            resolver.configure(profile["dns"])
+                            dns = {"active": net.set_dns(resolver.port), "bypass": nss_bypass(),
+                                   "port": resolver.port}
+                        elif resolver is not None:
+                            net.set_dns(0)
+                            resolver.stop()
+                            resolver, last_dns = None, None
                         dyn, next_dyn, last_values = Dynamics(profile, time.time()), 0.0, None
                         if outage_end is None:
                             next_outage = plan_outage(time.time())
-                        send({"ok": True, "interfaces": net.ifaces, "mode": net.mode})
+                        send({"ok": True, "interfaces": net.ifaces, "mode": net.mode, "dns": dns})
                     except Exception as e:  # noqa: BLE001
                         send({"ok": False, "error": str(e)})
     finally:
-        errors = net.cleanup()
+        errors = net.cleanup()  # removes the DNS redirect before the resolver goes
+        if resolver is not None:
+            resolver.stop()
         try:
             send({"event": "stopped", "errors": errors})
         except OSError:

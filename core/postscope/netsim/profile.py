@@ -44,7 +44,20 @@ DEFAULT: dict[str, Any] = {
     # "latency_ms", "jitter_ms", "loss_pct", "rate_kbit", "rate_up_kbit"}], at most MAX_HOSTS.
     # Traffic to these hosts gets these values instead of the ones above (the rest still applies)
     "hosts": [],
+    # DNS faults (Linux, nft-cgroup / xt-cgroup): the DNS queries of the core and the test browser go
+    # through a small resolver in the root helper, see DNS_DEFAULT. None = off
+    "dns": None,
 }
+
+# delay_ms (+ up to jitter_ms) before a matching name is resolved; fail_pct of the matching queries
+# fail: "nxdomain" (name does not exist), "servfail" (resolver error) or "timeout" (no answer at all);
+# ttl_s > 0 caps the TTL of the answers (the browser asks again sooner); hosts: name patterns
+# (fnmatch, e.g. "api.example.com", "*.cdn.net"), empty = every name
+DNS_DEFAULT: dict[str, Any] = {"delay_ms": 0, "jitter_ms": 0, "fail_pct": 0.0, "fail_mode": "nxdomain",
+                               "ttl_s": 0, "hosts": []}
+DNS_FAIL_MODES = ("nxdomain", "servfail", "timeout")
+DNS_MAX_PATTERNS = 20
+_DNS_LIMITS = {"delay_ms": (0, 60_000), "jitter_ms": (0, 60_000), "fail_pct": (0, 100), "ttl_s": (0, 86_400)}
 
 PRESETS: dict[str, dict[str, Any]] = {
     "light": {"latency_ms": 60, "jitter_ms": 20, "loss_pct": 0.5},
@@ -105,6 +118,9 @@ def normalize(p: dict | None) -> dict:
         if k == "hosts":
             out[k] = normalize_hosts(v)
             continue
+        if k == "dns":
+            out[k] = normalize_dns(v)
+            continue
         if isinstance(DEFAULT[k], bool):
             out[k] = bool(v)
             continue
@@ -153,6 +169,36 @@ def normalize_hosts(v: Any) -> list[dict]:
         if len(out) >= MAX_HOSTS:
             break
     return out
+
+
+def normalize_dns(v: Any) -> dict | None:
+    """DNS fault settings; None when nothing would change (no resolver, no redirect)."""
+    if not isinstance(v, dict):
+        return None
+    out = dict(DNS_DEFAULT)
+    for k, (lo, hi) in _DNS_LIMITS.items():
+        try:
+            f = float(v.get(k) or 0)
+        except (TypeError, ValueError):
+            f = 0.0
+        f = min(max(f if f == f else 0.0, lo), hi)
+        out[k] = int(f) if isinstance(DNS_DEFAULT[k], int) else round(f, 3)
+    out["fail_mode"] = v.get("fail_mode") if v.get("fail_mode") in DNS_FAIL_MODES else "nxdomain"
+    raw = v.get("hosts") or []
+    if isinstance(raw, str):
+        raw = raw.replace(",", "\n").splitlines()
+    pats = []
+    for x in raw if isinstance(raw, list) else []:
+        x = str(x).strip().lower().rstrip(".")
+        if _HOST_PATTERN.match(x) and x not in pats:
+            pats.append(x)
+    out["hosts"] = pats[:DNS_MAX_PATTERNS]
+    return out if (out["delay_ms"] or out["jitter_ms"] or out["fail_pct"] or out["ttl_s"]) else None
+
+
+def dns_match(cfg: dict, name: str) -> bool:
+    name = (name or "").lower().rstrip(".")
+    return not cfg.get("hosts") or any(fnmatch.fnmatchcase(name, pat) for pat in cfg["hosts"])
 
 
 def host_slot(p: dict, hostname: str) -> int | None:

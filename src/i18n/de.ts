@@ -447,6 +447,28 @@ export const de: Record<string, string> = {
 
   // ---------- cut upload ----------
   "Cut upload": "Upload abbrechen",
+  "Failures (%)":
+    "Fehler (%)",
+  "Failure":
+    "Fehlerart",
+  "name does not exist (NXDOMAIN)":
+    "Name existiert nicht (NXDOMAIN)",
+  "resolver error (SERVFAIL)":
+    "Resolver-Fehler (SERVFAIL)",
+  "no answer (timeout)":
+    "keine Antwort (Timeout)",
+  "Max. TTL (s), 0 = unchanged":
+    "Max. TTL (s), 0 = unverändert",
+  "Only these names (one per line, * and ? as wildcards; empty = all)":
+    "Nur diese Namen (einer pro Zeile, * und ? als Platzhalter; leer = alle)",
+  "The DNS queries of PostScope (proxy mode) and of the test browser (direct mode) go through a small resolver that delays or fails them; the browser then shows real name resolution errors (ERR_NAME_NOT_RESOLVED). The browser caches answers itself: a delay only hits names it hasn't resolved recently, a lower TTL makes it ask again sooner. Linux with nftables or iptables cgroup matching.":
+    "Die DNS-Anfragen von PostScope (Proxy-Modus) und des Testbrowsers (Direkt-Modus) laufen über einen kleinen Resolver, der sie verzögert oder scheitern lässt; der Browser zeigt dann echte Fehler bei der Namensauflösung (ERR_NAME_NOT_RESOLVED). Der Browser speichert Antworten selbst zwischen: Eine Verzögerung trifft nur Namen, die er nicht kürzlich aufgelöst hat, eine kleinere TTL lässt ihn früher wieder fragen. Linux mit nftables oder iptables cgroup-Erkennung.",
+  "Not active on this system: needs nftables or iptables with cgroup matching.":
+    "Auf diesem System nicht aktiv: braucht nftables oder iptables mit cgroup-Erkennung.",
+  "This system resolves names through systemd-resolved directly (nss-resolve in /etc/nsswitch.conf): PostScope's own lookups in proxy mode don't send DNS packets and bypass the faults. The test browser in direct mode uses its own DNS client and is covered.":
+    "Dieses System löst Namen direkt über systemd-resolved auf (nss-resolve in /etc/nsswitch.conf): PostScopes eigene Abfragen im Proxy-Modus senden keine DNS-Pakete und umgehen die Störungen. Der Testbrowser im Direkt-Modus nutzt seinen eigenen DNS-Client und ist abgedeckt.",
+  "DNS queries through the resolver: delayed, failed (simulated), upstream errors":
+    "DNS-Anfragen über den Resolver: verzögert, gescheitert (simuliert), Fehler beim Upstream",
   "For \"Network: …\" and automation (and the recording in direct mode). 127.0.0.1 only, 0 = off. Applies from the next browser start.":
     "Für „Netz: …“, die Automation und die Aufzeichnung im Direkt-Modus. Nur 127.0.0.1, 0 = aus. Wirkt ab dem nächsten Browser-Start.",
   "Direct mode: rules act on the test browser through DevTools. Not possible there: WebSocket messages (held or cut), cutting open connections (network switch and outages only hit new requests), headers Chrome adds itself (cookies, Accept-Language), keeping the Host header, and the first part of an aborted download.":

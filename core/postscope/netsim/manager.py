@@ -49,6 +49,9 @@ class NetSim:
         self.outage_until: float | None = None
         self.current: dict | None = None  # values right now while a trace/drift runs
         self.radio_asleep = False  # radio wake-up: idle or waking up (first packets wait)
+        # DNS faults: {"active": redirect in place, "bypass": glibc skips port 53 (nss-resolve)}
+        self.dns: dict | None = None
+        self.dns_stats: dict | None = None  # queries, delayed, failed, upstream_errors
         self.error: str | None = None
         self._proc: asyncio.subprocess.Process | None = None
         self._writer: asyncio.StreamWriter | None = None
@@ -83,6 +86,8 @@ class NetSim:
             "mode": self.mode,
             "current": self.current,
             "radio_asleep": self.radio_asleep,
+            "dns": self.dns,
+            "dns_stats": self.dns_stats,
             "outage_left_s": round(self.outage_until - time.time(), 1) if self.outage_until and self.outage_until > time.time() else 0,
             "error": self.error,
             "presets": PRESETS,
@@ -189,6 +194,11 @@ class NetSim:
                 self.radio_asleep = bool(msg.get("asleep"))
                 if self.broadcast:
                     await self.broadcast({"type": "netsim_values", "current": self.current, "radio_asleep": self.radio_asleep})
+            elif msg.get("event") == "dns":
+                self.dns_stats = msg.get("stats")
+                if self.broadcast:
+                    await self.broadcast({"type": "netsim_values", "current": self.current,
+                                          "radio_asleep": self.radio_asleep, "dns_stats": self.dns_stats})
             elif msg.get("event") == "stopped":
                 if msg.get("errors"):
                     self.error = "; ".join(msg["errors"])[:500]
@@ -198,6 +208,7 @@ class NetSim:
         self.running = False
         self.current = None
         self.radio_asleep = False
+        self.dns = self.dns_stats = None
         self.outage_until = None
         self._writer = None
         self._host_known.clear()
@@ -283,6 +294,9 @@ class NetSim:
             self.profile = prof
             self.interfaces = reply.get("interfaces", [])
             self.mode = reply.get("mode", "")
+            self.dns = reply.get("dns") if prof.get("dns") else None
+            if not prof.get("dns"):
+                self.dns_stats = None
             self.running = True
             await self.adopt_browser()
             await self.changed()
@@ -330,6 +344,7 @@ class NetSim:
         self.outage_until = None
         self.current = None
         self.radio_asleep = False
+        self.dns = self.dns_stats = None
         self._host_known.clear()
         self._host_resolved.clear()
 

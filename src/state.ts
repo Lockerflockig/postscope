@@ -169,6 +169,7 @@ export function startLive(): void {
       else if (msg.type === "netsim_values") {
         state.netsim.current = msg.current;
         if ("radio_asleep" in msg) state.netsim.radio_asleep = msg.radio_asleep;
+        if ("dns_stats" in msg) state.netsim.dns_stats = msg.dns_stats;
       }
       else if (msg.type === "sequence") state.sequence = msg.sequence;
       else if (msg.type === "automation") {
